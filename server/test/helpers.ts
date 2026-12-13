@@ -1,25 +1,24 @@
-import { loadConfig } from '../src/config.js';
 import { openDb } from '../src/db.js';
-import { Scheduler } from '../src/scheduler.js';
-import { buildApp } from '../src/app.js';
-import { hashPassword } from '../src/password.js';
-import { LoginLimiter } from '../src/auth.js';
+import { getSettings, updateSettings } from '../src/settings.js';
+import { BudgetGuard } from '../src/budget.js';
+import type { FetchFn } from '../src/sources/types.js';
 
-export const PASSWORD = 'correct horse battery';
-
-export async function makeApp(extra: Record<string, string> = {}) {
-  const config = loadConfig({
-    NODE_ENV: 'test', APP_PASSWORD_HASH: await hashPassword(PASSWORD),
-    PUBLIC_URL: 'http://localhost:3000', DATA_DIR: './data-test', ...extra,
-  });
+export function makeDb() {
   const db = openDb(':memory:');
-  const scheduler = new Scheduler(db, { info() {}, error() {} });
-  const app = await buildApp({ config, db, scheduler, limiter: new LoginLimiter() });
-  return { app, db, scheduler, config };
+  let now = new Date('2026-12-13T10:00:00Z');
+  const clock = { get: () => now, set: (d: string) => { now = new Date(d); } };
+  const settings = () => getSettings(db);
+  const budget = new BudgetGuard(db, settings, clock.get);
+  return { db, clock, settings, budget, update: (p: unknown) => updateSettings(db, p) };
 }
 
-export async function login(app: Awaited<ReturnType<typeof makeApp>>['app']) {
-  const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { password: PASSWORD } });
-  const c = res.cookies.find((x) => x.name === 'lh_session');
-  return { res, cookie: c ? `lh_session=${c.value}` : '' };
+export function jsonResponse(body: unknown, status = 200) {
+  return { ok: status < 400, status, text: async () => JSON.stringify(body), json: async () => body };
+}
+
+export function fakeFetch(handler: (url: string, init?: { body?: string; headers?: Record<string, string> }) => ReturnType<typeof jsonResponse>): FetchFn & { calls: { url: string; body?: string; headers?: Record<string, string> }[] } {
+  const calls: { url: string; body?: string; headers?: Record<string, string> }[] = [];
+  const f = (async (url: string, init?: { body?: string; headers?: Record<string, string> }) => { calls.push({ url, body: init?.body, headers: init?.headers }); return handler(url, init); }) as FetchFn & { calls: typeof calls };
+  f.calls = calls;
+  return f;
 }

@@ -15,13 +15,6 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
       );
-      CREATE TABLE sessions (
-        token_hash TEXT PRIMARY KEY,
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        user_agent TEXT
-      );
-      CREATE INDEX idx_sessions_expires ON sessions(expires_at);
       CREATE TABLE jobs (
         name TEXT PRIMARY KEY,
         interval_seconds INTEGER NOT NULL,
@@ -32,6 +25,64 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
         last_error TEXT,
         running INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE secrets (
+        name TEXT PRIMARY KEY,
+        enc BLOB NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE usage_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        sku TEXT NOT NULL,
+        units INTEGER NOT NULL,
+        cost_eur REAL NOT NULL
+      );
+      CREATE INDEX idx_usage_ts ON usage_ledger(ts);
+    `,
+  },
+  {
+    id: 2,
+    name: 'leads',
+    sql: `
+      CREATE TABLE search_targets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        city TEXT NOT NULL,
+        category TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(city, category)
+      );
+      CREATE TABLE scans (
+        city TEXT NOT NULL,
+        category TEXT NOT NULL,
+        source TEXT NOT NULL,
+        last_run_at TEXT NOT NULL,
+        last_status TEXT NOT NULL,
+        last_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (city, category, source)
+      );
+      -- Для строк из Google имя, сайт и телефон НЕ сохраняются (только place_id и мой анализ).
+      CREATE TABLE leads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        osm_ref TEXT UNIQUE,
+        google_place_id TEXT UNIQUE,
+        city TEXT NOT NULL,
+        category TEXT NOT NULL,
+        name TEXT,
+        website TEXT,
+        phone TEXT,
+        address TEXT,
+        web_state TEXT NOT NULL CHECK (web_state IN ('none','social','site')),
+        fp_name TEXT NOT NULL,
+        fp_domain TEXT,
+        status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','snoozed','dismissed','draft','sent','replied','declined')),
+        notified_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_leads_fp_name ON leads(city, fp_name);
+      CREATE INDEX idx_leads_fp_domain ON leads(fp_domain);
+      CREATE INDEX idx_leads_status ON leads(status);
     `,
   },
 ];

@@ -6,9 +6,7 @@ services:
     environment:
       DATA_DIR: /data
     volumes:
-      - leadhunter-data:/data
-    # Порт открыт только на самом компьютере. Наружу его выставляет туннель или Caddy (см. README).
-    ports:
-      - "127.0.0.1:${PORT:-3000}:3000"
+      - leadhunter-data:/data      # база и ключ шифрования; без этого тома всё пропадёт при пересоздании
+    # Портов нет: бот сам обращается к Telegram, входящих подключений не нужно.
 volumes:
   leadhunter-data:

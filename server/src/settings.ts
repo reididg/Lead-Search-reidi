@@ -16,7 +16,7 @@ export const settingsSchema = z.object({
       eurPerUsd: z.number().min(0.5).max(2).default(0.86),
     })
     .prefault({}),
-  push: z
+  notify: z
     .object({
       leadScoreThreshold: z.number().int().min(0).max(100).default(70),
       adsEnabled: z.boolean().default(true),
@@ -25,6 +25,26 @@ export const settingsSchema = z.object({
       digestAt: hhmm.default('09:00'),
     })
     .prefault({}),
+  search: z
+    .object({
+      osmEnabled: z.boolean().default(true),
+      googleEnabled: z.boolean().default(true),
+      googleAllowPaid: z.boolean().default(false),
+      googleDailyRequests: z.number().int().min(0).max(1000).default(30),
+      googleMaxPages: z.number().int().min(1).max(3).default(1),
+      osmDailyQueries: z.number().int().min(0).max(1000).default(100),
+      rescanDaysOsm: z.number().int().min(1).max(365).default(7),
+      rescanDaysGoogle: z.number().int().min(1).max(365).default(30),
+      targetsPerRun: z.number().int().min(1).max(50).default(4),
+    })
+    .prefault({}),
+  selection: z
+    .object({
+      cities: z.array(z.string().min(1).max(60)).max(20).default([]),
+      categories: z.array(z.string()).max(30).default(['cafe', 'salon', 'autoservice', 'clinic']),
+    })
+    .prefault({}),
+  telegram: z.object({ ownerId: z.number().int().nullable().default(null) }).prefault({}),
   ads: z.object({ maxAgeDays: z.number().int().min(1).max(90).default(14) }).prefault({}),
 });
 
@@ -37,10 +57,18 @@ export function getSettings(db: Db): AppSettings {
   return settingsSchema.parse(obj);
 }
 
-/** Частичное обновление верхнего уровня; результат проверяется целиком. */
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function deepMerge(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(patch)) out[k] = isObj(v) && isObj(base[k]) ? deepMerge(base[k], v) : v;
+  return out;
+}
+
+/** Частичное обновление с глубоким слиянием: незатронутые вложенные поля сохраняются. Результат проверяется целиком. */
 export function updateSettings(db: Db, patch: unknown): AppSettings {
   const current = getSettings(db);
-  const merged = settingsSchema.parse({ ...current, ...(patch as object) });
+  const merged = settingsSchema.parse(deepMerge(current, isObj(patch) ? patch : {}));
   const upsert = db.prepare(
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,

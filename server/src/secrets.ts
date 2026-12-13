@@ -1,0 +1,57 @@
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Db } from './db.js';
+
+export const SECRET_NAMES = ['gemini_api_key', 'google_places_key', 'gmail_address', 'gmail_app_password'] as const;
+export type SecretName = (typeof SECRET_NAMES)[number];
+
+/** Ключи лежат в БД зашифрованными (AES-256-GCM). Ключ шифрования хранится в отдельном файле с правами 0600. */
+export class SecretStore {
+  private key: Buffer;
+
+  constructor(private db: Db, keyPath: string) {
+    this.key = loadOrCreateKey(keyPath);
+  }
+
+  set(name: SecretName, value: string): void {
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', this.key, iv);
+    const enc = Buffer.concat([iv, c.update(value, 'utf8'), c.final(), c.getAuthTag()]);
+    this.db
+      .prepare(`INSERT INTO secrets (name, enc, updated_at) VALUES (?,?,?)
+                ON CONFLICT(name) DO UPDATE SET enc = excluded.enc, updated_at = excluded.updated_at`)
+      .run(name, enc, new Date().toISOString());
+  }
+
+  get(name: SecretName): string | undefined {
+    const row = this.db.prepare('SELECT enc FROM secrets WHERE name = ?').get(name) as { enc: Buffer } | undefined;
+    if (!row) return undefined;
+    const iv = row.enc.subarray(0, 12);
+    const tag = row.enc.subarray(row.enc.length - 16);
+    const body = row.enc.subarray(12, row.enc.length - 16);
+    const d = createDecipheriv('aes-256-gcm', this.key, iv);
+    d.setAuthTag(tag);
+    return Buffer.concat([d.update(body), d.final()]).toString('utf8');
+  }
+
+  has(name: SecretName): boolean {
+    return !!this.db.prepare('SELECT 1 FROM secrets WHERE name = ?').get(name);
+  }
+
+  delete(name: SecretName): void {
+    this.db.prepare('DELETE FROM secrets WHERE name = ?').run(name);
+  }
+}
+
+function loadOrCreateKey(keyPath: string): Buffer {
+  if (fs.existsSync(keyPath)) {
+    const k = Buffer.from(fs.readFileSync(keyPath, 'utf8').trim(), 'base64');
+    if (k.length !== 32) throw new Error(`Файл ключа шифрования повреждён: ${keyPath}`);
+    return k;
+  }
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  const k = randomBytes(32);
+  fs.writeFileSync(keyPath, k.toString('base64'), { mode: 0o600 });
+  return k;
+}
