@@ -12,6 +12,15 @@ export const OVERPASS_ENDPOINTS = [
   'https://overpass.kumi.systems/api/interpreter',
 ];
 
+/** «fetch failed» ничего не говорит: показываем реальную причину (ENOTFOUND, ECONNRESET, таймаут...). */
+export function describeNetworkError(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  if (e.name === 'TimeoutError') return 'нет ответа за 90 с';
+  const c = (e as { cause?: { code?: string; message?: string } }).cause;
+  const why = c?.code ?? c?.message;
+  return why ? `${e.message} (${String(why).slice(0, 60)})` : e.message;
+}
+
 /** Достаёт короткое понятное сообщение из страницы-ошибки Overpass. */
 export function overpassErrorText(body: string): string {
   const m = /Error<\/strong>:\s*([^<]+)/i.exec(body) ?? /<remark>\s*([^<]+)/i.exec(body) ?? /"remark"\s*:\s*"([^"]+)"/.exec(body);
@@ -24,7 +33,12 @@ const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 export function buildOverpassQuery(city: string, selectors: string[], limit = 300): string {
   const parts = selectors.map((sel) => `  nwr(area.a)${sel}["name"];`).join('\n');
   return `[out:json][timeout:60];
-area["boundary"="administrative"]["name"="${esc(city)}"]->.a;
+(
+  area["boundary"="administrative"]["name"="${esc(city)}"];
+  area["boundary"="administrative"]["name:lv"="${esc(city)}"];
+  area["boundary"="administrative"]["name:en"="${esc(city)}"];
+  area["boundary"="administrative"]["name:ru"="${esc(city)}"];
+)->.a;
 (
 ${parts}
 );
@@ -85,7 +99,7 @@ export async function searchOsm(
       return parseOverpass(json, args.city, args.category);
     } catch (e) {
       if (e instanceof SourceError && e.status === 400) throw e;
-      errors.push(`${host}: ${e instanceof Error ? (e.name === 'TimeoutError' ? 'нет ответа за 90 с' : e.message) : String(e)}`);
+      errors.push(`${host}: ${describeNetworkError(e)}`);
     }
   }
   throw new SourceError('osm', `все серверы OSM не ответили (${errors.join('; ')})`);
