@@ -301,3 +301,27 @@ describe('конвейер и бот', () => {
     expect(getLead(fresh, t.id)!.email).toBe('info@kafe.lv');
   });
 });
+
+describe('разбор ответа Gemini', () => {
+  const ok = { subject: 'S', body: 'Labdien! '.repeat(8) };
+  const reply = (parts: unknown[], finishReason = 'STOP') => jsonResponse({ candidates: [{ content: { parts }, finishReason }] });
+  const run = (f: ReturnType<typeof fakeFetch>) => import('../src/llm.js').then((m) => m.generateJson(f, 'K', 'gemini-2.5-flash', 'p'));
+  it('понимает JSON в обёртке ```json и со словами вокруг', async () => {
+    expect(await run(fakeFetch(() => reply([{ text: '```json\n' + JSON.stringify(ok) + '\n```' }])))).toEqual(ok);
+    expect(await run(fakeFetch(() => reply([{ text: 'Вот письмо: ' + JSON.stringify(ok) + ' Готово.' }])))).toEqual(ok);
+  });
+  it('мысли модели (thought) в ответ не попадают', async () => {
+    expect(await run(fakeFetch(() => reply([{ text: 'думаю...', thought: true }, { text: JSON.stringify(ok) }])))).toEqual(ok);
+  });
+  it('отправляет схему и большой лимит; при 400 повторяет без отключения размышлений', async () => {
+    let n = 0;
+    const f = fakeFetch((_u, init) => { n++; const cfg = JSON.parse(init!.body!).generationConfig; return n === 1 ? (expect(cfg.thinkingConfig).toEqual({ thinkingBudget: 0 }), jsonResponse({}, 400)) : (expect(cfg.thinkingConfig).toBeUndefined(), expect(cfg.maxOutputTokens).toBe(8192), expect(cfg.responseSchema).toBeDefined(), reply([{ text: JSON.stringify(ok) }])); });
+    expect(await run(f)).toEqual(ok);
+    expect(n).toBe(2);
+  });
+  it('обрезанный ответ объясняется причиной', async () => {
+    await expect(run(fakeFetch(() => reply([{ text: '{"subject":"S","body":"Lab' }], 'MAX_TOKENS')))).rejects.toThrow(/обрезан по длине/);
+    await expect(run(fakeFetch(() => jsonResponse({ promptFeedback: { blockReason: 'SAFETY' } })))).rejects.toThrow(/SAFETY/);
+    await expect(run(fakeFetch(() => reply([])))).rejects.toThrow(/пустой ответ/);
+  });
+});

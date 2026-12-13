@@ -24,25 +24,51 @@ export async function pickFlashModel(fetchFn: FetchFn, apiKey: string): Promise<
   return ok[0] ?? null;
 }
 
-/** Один запрос к Gemini. Ключ идёт в заголовке, не в адресе. Ответ ждём как JSON. */
+const SCHEMA = { type: 'OBJECT', properties: { subject: { type: 'STRING' }, body: { type: 'STRING' } }, required: ['subject', 'body'] };
+
+/** Достаёт JSON-объект из ответа, даже если модель обернула его в ```json или добавила слова вокруг. */
+export function parseJsonLoose(text: string): unknown {
+  const t = text.trim();
+  try { return JSON.parse(t); } catch { /* пробуем вырезать */ }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+  throw new Error('no json');
+}
+
+interface GeminiResponse {
+  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
+  promptFeedback?: { blockReason?: string };
+}
+
+/** Один запрос к Gemini. Ключ идёт в заголовке, не в адресе. Ответ ждём как JSON {subject, body}. */
 export async function generateJson(fetchFn: FetchFn, apiKey: string, model: string, prompt: string): Promise<unknown> {
-  let res;
-  try {
-    res = await fetchFn(`${BASE}/models/${model}:generateContent`, {
+  const call = async (withThinkingOff: boolean) => {
+    const generationConfig: Record<string, unknown> = { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.7, maxOutputTokens: 8192 };
+    if (withThinkingOff) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    return fetchFn(`${BASE}/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.7, maxOutputTokens: 1500 } }),
-      signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
+      signal: AbortSignal.timeout(60_000),
     });
+  };
+  let res;
+  try {
+    res = await call(true);
+    // Не все модели принимают отключение «размышлений»: пробуем без него.
+    if (res.status === 400) res = await call(false);
   } catch (e) {
-    throw new LlmError(e instanceof Error && e.name === 'TimeoutError' ? 'Gemini не ответил за 45 с' : 'нет связи с Gemini');
+    throw new LlmError(e instanceof Error && e.name === 'TimeoutError' ? 'Gemini не ответил за 60 с' : 'нет связи с Gemini');
   }
   if (!res.ok) throw new LlmError(explain(res.status), res.status);
-  const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+  const j = (await res.json()) as GeminiResponse;
+  if (j.promptFeedback?.blockReason) throw new LlmError(`Gemini отклонил запрос (${j.promptFeedback.blockReason})`);
+  const cand = j.candidates?.[0];
+  const text = (cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
   try {
-    return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    return parseJsonLoose(text);
   } catch {
-    throw new LlmError('Gemini вернул ответ не в том формате, попробуйте ещё раз');
+    const why = cand?.finishReason === 'MAX_TOKENS' ? 'ответ обрезан по длине' : cand?.finishReason && cand.finishReason !== 'STOP' ? `причина: ${cand.finishReason}` : text ? 'не удалось прочитать ответ' : 'пустой ответ';
+    throw new LlmError(`Gemini вернул ответ не в том формате (${why}), попробуйте ещё раз`);
   }
 }
