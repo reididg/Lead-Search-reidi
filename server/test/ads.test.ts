@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeDb, fakeFetch, jsonResponse } from './helpers.js';
 import { setupBot, paired, dataOf, screen } from './botharness.js';
-import { adCount, adFirst, adNeighbor, extractBudget, extractContacts, fetchChannel, fetchIub, insertAd, isSiteRequest, isWebTitle, parseChannelHtml, parseChannelName, parseIubDay, parseManual, postToAd, prune, refreshAds, unnotifiedAds, markAdsNotified, getAd, type AdCandidate } from '../src/ads.js';
+import { DEFAULT_CHANNELS, CHANNEL_SEED_VERSION, seedChannels, adCount, adFirst, adNeighbor, extractBudget, extractContacts, fetchChannel, fetchIub, insertAd, isSiteRequest, isWebTitle, parseChannelHtml, parseChannelName, parseIubDay, parseManual, postToAd, prune, refreshAds, unnotifiedAds, markAdsNotified, getAd, type AdCandidate } from '../src/ads.js';
 import { createBackup, restoreFrom } from '../src/backup.js';
 import { openDb } from '../src/db.js';
 
@@ -161,6 +161,8 @@ describe('заказчики: бюджет и контакты', () => {
     expect(extractBudget('Магазин, бюджет 2к евро')).toBe('2000 €');
     expect(extractBudget('Сайт от 300 до 500 €')).toBe('от 300-500 €');
     expect(extractBudget('Нужен сайт, 800 грн')).toBe('800 ₴');
+    expect(extractBudget('два сайта: лендинг, бюджет 20–30 тыс.')).toBe('20000-30000 (валюта не указана)');
+    expect(extractBudget('бюджет 2 сайта')).toBeUndefined();
   });
   it('контакты: почта, телефон, Telegram; собственный канал и боты не считаются', () => {
     const c = extractContacts('Пишите @zakazy_lv или @Ivan_Riga, почта Ivan@Firma.lv, тел +371 26 123 456', 'zakazy_lv');
@@ -365,5 +367,23 @@ describe('объявления в меню', () => {
     expect(screen(await t.say('closed_one')).text).toMatch(/Не получилось прочитать @closed_one/);
     expect(t.settings().ads.channels).toEqual([]);
     expect(t.ctx.pending.has(111)).toBe(true);
+  });
+});
+
+describe('стартовые каналы объявлений', () => {
+  it('добавляет найденные каналы один раз и не возвращает удалённые', () => {
+    const first = seedChannels([], 0);
+    expect(first).not.toBeNull();
+    expect(first!.channels).toEqual(DEFAULT_CHANNELS.map((c) => c.name));
+    expect(first!.version).toBe(CHANNEL_SEED_VERSION);
+    // повторно ничего не меняется
+    expect(seedChannels(first!.channels, first!.version)).toBeNull();
+    // пользователь удалил один канал: он не возвращается
+    expect(seedChannels(['zakaz_design'], first!.version)).toBeNull();
+  });
+  it('не дублирует уже добавленный вручную канал и не трогает чужие', () => {
+    const r = seedChannels(['Zakaz_Design', 'mychan_1'], 0)!;
+    expect(r.channels).toContain('mychan_1');
+    expect(r.channels.filter((c) => c.toLowerCase() === 'zakaz_design')).toHaveLength(1);
   });
 });

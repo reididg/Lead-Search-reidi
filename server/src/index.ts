@@ -21,7 +21,7 @@ import { realImap } from './mail.js';
 import { analyzeBatch } from './pipeline.js';
 import { getAnalysis } from './analyze.js';
 import { esc } from './bot/core.js';
-import { markAdsNotified, refreshAds, unnotifiedAds } from './ads.js';
+import { markAdsNotified, refreshAds, seedChannels, unnotifiedAds } from './ads.js';
 import { ensureContacts, isContactable, markNotified } from './leads.js';
 
 const config = loadConfig();
@@ -202,6 +202,10 @@ async function restoreOnStart(): Promise<void> {
   if (!restored) notices.push('Бот перезапустился и не нашёл резервной копии, поэтому города, ключи и найденные лиды придётся добавить заново. Бот уже привязан к вам.');
 }
 await restoreOnStart();
+{
+  const seed = seedChannels(settings().ads.channels, settings().ads.seedVersion);
+  if (seed) { updateSettings(db, { ads: { channels: seed.channels, seedVersion: seed.version } }); log(`Каналы объявлений: ${seed.channels.join(', ')}`); }
+}
 // Меню показываем сразу после запуска: старое сообщение обновляется, а если его нет, создаётся новое.
 {
   const owner = settings().telegram.ownerId;

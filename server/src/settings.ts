@@ -47,7 +47,7 @@ export const settingsSchema = z.object({
     })
     .prefault({}),
   telegram: z.object({ ownerId: z.number().int().nullable().default(null), panelId: z.number().int().nullable().default(null), keepIds: z.array(z.number().int()).max(2000).default([]) }).prefault({}),
-  ads: z.object({ maxAgeDays: z.number().int().min(1).max(90).default(14), channels: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/)).max(30).default([]) }).prefault({}),
+  ads: z.object({ maxAgeDays: z.number().int().min(1).max(90).default(14), seedVersion: z.number().int().min(0).default(0), channels: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/)).max(30).default([]) }).prefault({}),
 });
 
 export type AppSettings = z.infer<typeof settingsSchema>;

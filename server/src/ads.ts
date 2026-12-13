@@ -113,20 +113,32 @@ const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g
 const both = (t: string) => `${t.toLowerCase()}\n${fold(t)}`;
 
 /** Что нужно: сайт во всех его видах, конструкторы и CMS, магазины, лендинги, верстка. */
-const SITE = rx(`${L}(?:` + [
+const SITE_TERMS = [
   'сайт', 'веб-?сайт', 'web-?сайт', 'лендинг', 'одностраничн', 'визитк', 'интернет-?магазин', 'онлайн-?магазин', 'интернет-?витрин', 'веб-?магазин', 'интернет-?проект', 'интернет-?ресурс', 'веб-?ресурс', 'интернет-?портал', 'веб-?портал', 'портал',
   'веб-?страниц', 'веб-?проект', 'веб-?приложен', 'веб-?разработ', 'веб-?дизайн', 'web-?разработ', 'web-?дизайн', 'web-?приложен', 'страниц\\p{L}* в интернет', 'страниц\\p{L}* для бизнес',
   'wordpress', 'вордпресс', 'ворд-?пресс', 'тильд', 'tilda', 'wix', 'shopify', 'шопифай', 'woocommerce', 'вукоммерс', 'opencart', 'опенкарт', 'prestashop', 'magento', 'bitrix', 'битрикс', 'joomla', 'drupal', 'webflow', 'squarespace', 'elementor', 'зеро-?блок', 'insales', 'инсейлс', 'nethouse', 'ucoz', 'cms',
   'верстк', 'верстат', 'верстальщик', 'html', 'фронтенд', 'front-?end', 'дизайн\\p{L}* (?:сайта|страниц|интерфейс)', 'ui/ux', 'ux/ui', 'ux-?дизайн', 'ui-?дизайн',
   'website', 'web ?site', 'web ?page', 'webpage', 'landing', 'web ?shop', 'webshop', 'online ?shop', 'online ?store', 'e-?shop', 'e-?commerce', 'ecommerce', 'web ?design', 'web ?dev', 'web ?app', 'one-?pager', 'one-?page', 'web ?portal', 'portfolio site', 'homepage', 'home page',
   'majaslap', 'majas lap', 'timeklvietn', 'timekla vietn', 'timekla lap', 'timekla vide', 'interneta vietn', 'interneta lap', 'interneta veikal', 'interneta katalog', 'interneta resurs', 'e-?veikal', 'eveikal', 'e-?komerc', 'vietn(?:e|es|i|u)? (?:izstrad|izveid|dizain|uzlab|atjaun)', 'lapas? (?:izstrad|izveid|dizain|uzlab|atjaun)', 'web ?lap', 'vizitkartes lap', 'sait(?:s|u|a|am|i)(?![\\p{L}])',
-].join('|') + `)`);
+];
+/** Слова, которые часто встречаются в вакансиях просто как упоминание; сами по себе заказ не доказывают. */
+const WEAK = new Set(['сайт', 'портал', 'cms', 'html', 'фронтенд', 'front-?end', 'ui/ux', 'ux/ui', 'ux-?дизайн', 'ui-?дизайн', 'homepage', 'home page', 'interneta resurs', 'интернет-?ресурс', 'веб-?ресурс', 'интернет-?проект']);
+const SITE = rx(`${L}(?:${SITE_TERMS.join('|')})`);
+const SITE_STRONG = rx(`${L}(?:${SITE_TERMS.filter((x) => !WEAK.has(x)).join('|')})`);
 /** «build a site» по-английски, где «site» стоит отдельно от слов «web»/«online». */
 const SITE_EN = rx(`${L}(?:build|create|make|develop|redesign|fix|launch|need|want|update|revamp)\\s+(?:\\p{L}+\\s+){0,2}sites?(?![\\p{L}])`);
 const hasSite = (b: string) => SITE.test(b) || SITE_EN.test(b);
 
-/** Исполнитель, которого ищут. */
-const PERSON = rx(`${L}(?:разработчик|веб-?мастер|веб-?дизайнер|дизайнер|верстальщик|программист|исполнител|фрилансер|специалист|подрядчик|студи|мастер|агентств|команд|человек|кто-?то|developer|designer|freelancer|expert|specialist|agency|contractor|someone|anyone|programmer|coder|izstrādātāj|izstradatâj|izstradatāj|veidotāj|veidotaj|dizainer|programmētāj|programmetaj|speciālist|specialist|meistar|uzņēmum|uznemum|kāds|kads)`);
+/** Веб-исполнитель, которого ищут (а не любой «специалист»). */
+const WEBPERSON = rx(`${L}(?:веб-?дизайнер|веб-?разработчик|веб-?мастер|веб-?студи|web-?дизайнер|web-?разработчик|верстальщик|фронтенд-?разработчик|front-?end|разработчик\\p{L}* (?:сайт|лендинг|интернет)|дизайнер\\p{L}* (?:сайт|лендинг|интернет)|(?:специалист|мастер|человек|студи|исполнител|программист|фрилансер)\\p{L}* (?:по|для|на) (?:создани|разработк|сайт|wordpress|тильд|tilda|shopify|верстк)|web ?developer|web ?designer|wordpress (?:developer|expert|specialist)|shopify (?:developer|expert)|izstrādātāj\\p{L}* (?:mājaslap|vietn)|tīmekļa (?:dizainer|izstrādātāj)|timekla (?:dizainer|izstradatâj|izstradataj)|mājaslapu (?:veidotāj|izstrādātāj|meistar)|majaslapu (?:veidotaj|izstradataj|meistar))`);
+/** «Создание сайта…», «Разработка лендинга…» в начале поста: заголовок заказа (рекламу отсеивают признаки исполнителя). */
+const BUILD_NOUN = rx(`^[^\\n]{0,25}${L}(?:создани|разработк|изготовлени|запуск|редизайн|доработк|переделк|верстк|перенос|обновлени|ремонт|izveide|izstrāde|izstrade|izveidošana|izveidosana|atjaunošana|atjaunosana|redesign|development of|building)\\p{L}*[^\\n]{0,30}(?:${SITE_TERMS.join('|')})`);
+const FIRST_PERSON = rx(`${L}(?:мне (?:нужен|нужна|нужно|надо|необходим\\p{L}*|требуется)|нам (?:нужен|нужна|нужно|надо|необходим\\p{L}*|требуется)|я ищу|мы ищем|хочу заказать|i need|we need|i'm looking for|we're looking for|i want|we want|man vajag|mums vajag|man nepieciešam\\p{L}*|mums nepieciešam\\p{L}*|es meklēju|mēs meklējam|es gribu)`);
+
+/** Профессии, которые к сайтам отношения не имеют: «сайт» в таком посте обычно просто часть описания. */
+const NONWEB = rx(`${L}(?:маркетолог|менеджер|seo|geo|smm|копирайтер|контент|монтаж|ретушер|сценарист|аналитик|бухгалтер|продавец|администратор|ассистент|product owner|тимлид|team ?lead|sre|devops|ml-|data|инженер|руководитель|директор|таргетолог|рекрутер|hr\\b|сторис|специалист по (?:продвижению|рекламе|продажам)|продвижени)`);
+/** Шаблонные заголовки вакансий. */
+const VACANCY_HEAD = rx(`(?:what you(?:'ll| will)|about (?:us|the (?:company|role|team))|responsibilities|requirements|benefits|join (?:our|the) team|our client|trainee|(?:senior|junior|middle|lead|principal|sr\\.|jr\\.|ведущий|старший|младший)\\s+(?:[\\p{L}/&-]+\\s+){0,3}(?:designer|developer|engineer|разработчик|дизайнер|инженер)|is an? [^.\\n]{0,40}(?:company|studio|business|agency)|что предстоит|какие задачи|ваши задачи|обязанности|требования к|мы предлагаем|условия работы|о компании|о нас:|на руки|₽ на руки|соцпакет|дмс|график работы|полная занятость|в команду|в нашу команду|наша команда|присоединяйтесь|ищем (?:в команду|коллегу))`);
 
 /** Глаголы и слова, которыми заказчик выражает потребность. */
 const NEED = rx(`${L}(?:` + [
@@ -139,15 +151,16 @@ const NEED = rx(`${L}(?:` + [
 /** Сильный признак заказчика: «нужен/ищу/vajag/need» и в пределах строки сайт или исполнитель. */
 const STRONG_VERBS = rx(`${L}(?:нужен|нужна|нужно|нужны|необходим\\p{L}*|требуется|требуются|потребуется|ищу|ищем|ищется|подыскива\\p{L}*|хочу|хотим|надо|закажу|заказать|разработать|создать|сделать|переделать|доработать|vajag|vajadzīg\\p{L}*|vajadzig\\p{L}*|nepieciešam\\p{L}*|nepieciesam\\p{L}*|meklēju|meklēj\\p{L}*|meklej\\p{L}*|gribu|vēlos|velos|need|needs|looking for|seeking|want|wanted|require|hiring|hire)(?![\\p{L}])`);
 const QUESTION_PRICE = rx(`(?:сколько стоит|какова стоимость|за сколько|цена вопроса|cik maksā|cik maksa|how much|price for|quote for)`);
-const FREELANCE = rx(`(?:фриланс|разов|проектн|подряд|одноразов|на проект|под проект|freelance|one-?time|project[- ]based|b2b|uz līguma|uzņēmuma līgum|uznemuma ligum|контракт)`);
+const FREELANCE = rx(`(?:фриланс|разов|одноразов|проектн\\p{L}* (?:работ|сотрудничеств|занятост)|на проект(?![\\p{L}])|под проект(?![\\p{L}])|подряд(?![\\p{L}])|freelance|one-?time|project[- ]based|b2b|uz līguma|uzņēmuma līgum|uznemuma ligum)`);
 
 /** Реклама исполнителей, поиск работы, зазывалы «Вам нужен сайт?». */
 const PROVIDER = rx(`(?:` + [
   `${L}предлагаю`, `${L}предлагаем`, `${L}делаю(?![\\p{L}])`, `${L}создаю`, `${L}разрабатываю`, `${L}изготавлива`, `${L}оказыва\\p{L}* услуг`, `${L}выполню`, `${L}выполняем`, `${L}возьмусь`, `${L}возьму заказ`, `${L}беру заказы`, `${L}принимаю заказы`,
-  'под ключ', 'от \\d[\\d ]* ?(?:€|eur|евро|руб|₽|\\$)', 'портфолио', 'наши работы', 'мои работы', 'закажите', 'закажи у нас', 'скидк', `${L}акци[яи]`, 'пишите в (?:лс|личку|директ)', 'опыт работы \\d', 'опыт \\d+ лет', 'стаж \\d',
+  'под ключ', 'от \\d[\\d ]* ?(?:€|eur|евро|руб|₽|\\$)', '(?<!сайт[- ])портфолио', 'наши работы', 'мои работы', 'закажите', 'закажи у нас', 'скидк', `${L}акци[яи]`, 'пишите в (?:лс|личку|директ)', 'опыт работы \\d', 'опыт \\d+ лет', 'стаж \\d',
   `${L}ищу (?:заказ|клиент|работ|проект|подработ|стажиров)`, `${L}ищем (?:клиент|заказчик)`, 'резюме', 'в поиске (?:заказ|работ|клиент)', 'готов(?:а)? взяться', 'доступен для', 'свободен для',
   '(?:вам|вашему бизнесу|вашего бизнеса|для вашего|вашей компании|для вашей)[^.\\n]{0,20}(?:нужен|нужна|сайт|лендинг|магазин)', '(?:нужен|нужна|хотите|нет) (?:вам )?(?:сайт|лендинг|интернет-?магазин)\\?',
-  `${L}i offer`, `${L}i will`, `${L}i can (?:build|create|make|design)`, `${L}we offer`, `${L}we build`, `${L}we create`, `${L}we design`, `${L}we develop`, 'our team', 'our services', 'my services', 'portfolio', 'available for', 'hire me', 'looking for (?:work|clients|projects|customers|freelance)', 'open for projects', 'starting from', 'need a (?:web)?site\\?', 'want a (?:web)?site\\?', 'get your', 'your (?:web)?site\\b',
+  `${L}курс`, `${L}обучени`, `${L}научим`, `${L}научу`, `${L}вебинар`, `${L}мастер-?класс`, `${L}воркшоп`, 'запишитесь', `${L}kurss`, `${L}apmācīb`, `${L}apmacib`, `${L}course`, `${L}training`, `${L}workshop`, `${L}webinar`, `${L}tutorial`,
+  `${L}i offer`, `${L}i will`, `${L}i can (?:build|create|make|design)`, `${L}we offer`, `${L}we build`, `${L}we create`, `${L}we design`, `${L}we develop`, 'our team', 'our services', 'my services', '(?<!site |website |site-)portfolio', 'available for', 'hire me', 'looking for (?:work|clients|projects|customers|freelance)', 'open for projects', 'starting from', 'need a (?:web)?site\\?', 'want a (?:web)?site\\?', 'get your', 'your (?:web)?site\\b',
   'piedāvāju', 'piedāvājam', 'piedavaju', 'piedavajam', 'veicu', 'izstrādāju', 'izstradaju', 'taisu(?![\\p{L}])', 'veidoju', 'mūsu komand', 'musu komand', 'mūsu pakalpojum', 'musu pakalpojum', 'atlaide', 'vai jums vajag', 'vai vēlaties', 'vai velaties', 'vai nepieciešam',
 ].join('|') + `)`);
 /** Исполнитель ищет работу или клиентов: это не заказ, даже если рядом написано «ищу» и «сайт». */
@@ -155,25 +168,48 @@ const SEEKER = rx(`(?:${L}ищу (?:заказ|клиент|работ|прое�
 const PROVIDER_G = new RegExp(PROVIDER.source, 'giu');
 
 /** Вакансии со штатом и зарплатой; фриланс и разовые проекты сюда не относятся. */
-const VACANCY = rx(`(?:вакансия|vacanc|в штат|штатн|оклад|зарплат|заработная плата|full[- ]?time|part[- ]?time|полная занятость|частичная занятость|трудоустр|на постоянн|релокац|relocation|sociālā|socialais pakets|atalgojums|darba līgums|darba ligums|darba piedāvājums|darba piedavajums|salary|\\bcv\\b|on-?site|офис)`);
+const VACANCY = rx(`(?:ваканс|vacanc|карьер|career|we(?:'re| are) hiring|hr@|трудоустр|в штат|штатн|оклад|зарплат|заработная плата|full[- ]?time|part[- ]?time|полная занятость|частичная занятость|трудоустр|на постоянн|релокац|relocation|sociālā|socialais pakets|atalgojums|darba līgums|darba ligums|darba piedāvājums|darba piedavajums|salary|\\bcv\\b|on-?site|офис)`);
 
-/** Текст похож на просьбу заказчика, которому нужен сайт. Приоритет у полноты: лучше лишнее объявление, чем пропущенный заказ. */
-export function isSiteRequest(text: string): boolean {
-  if (text.length < 12 || text.length > 4000) return false;
+/** Баллы за то, что пост похож на просьбу сделать сайт. Приоритет у полноты, но вакансии и посты, где «сайт» просто упомянут, должны отсеиваться. */
+export function scoreParts(text: string): Record<string, number> {
+  if (text.length < 12 || text.length > 4000) return { reject: -99 };
   const b = both(text);
-  if (!hasSite(b)) return false;
-  if (SEEKER.test(b)) return false;
-  if (VACANCY.test(b) && !FREELANCE.test(b)) return false;
-  const hits = new Set((b.match(PROVIDER_G) ?? []).map((x) => x.toLowerCase())).size;
-  let strong = false;
+  if (!hasSite(b)) return { reject: -99 };
+  if (SEEKER.test(b)) return { reject: -99 };
+  const provider = new Set((b.match(PROVIDER_G) ?? []).map((x) => x.toLowerCase())).size;
+  if (provider >= 2) return { reject: -99 };
+  const freelance = FREELANCE.test(b);
+  const head = b.slice(0, 220);
+  const P: Record<string, number> = {};
+  const add = (k: string, v: number) => { if (v) P[k] = (P[k] ?? 0) + v; };
+  // Глагол потребности рядом с сайтом (в обе стороны): «нужен сайт», «сайт нужен срочно», «ищу разработчика для лендинга».
+  let near = false;
   for (const m of b.matchAll(new RegExp(STRONG_VERBS.source, 'giu'))) {
-    const tail = b.slice(m.index!, m.index! + 110);
-    if (hasSite(tail) || PERSON.test(tail)) { strong = true; break; }
+    if (hasSite(b.slice(Math.max(0, m.index! - 70), m.index! + 110))) { near = true; break; }
   }
-  if (!strong) for (const m of b.matchAll(new RegExp(QUESTION_PRICE.source, 'giu'))) if (hasSite(b.slice(m.index!, m.index! + 110))) { strong = true; break; }
-  if (strong) return hits < 2;
-  return hits === 0 && NEED.test(b);
+  if (!near) for (const m of b.matchAll(new RegExp(QUESTION_PRICE.source, 'giu'))) if (hasSite(b.slice(m.index!, m.index! + 110))) { near = true; break; }
+  if (near) add('near', 3);
+  if (SITE_STRONG.test(head) || SITE_EN.test(head)) add('siteHead', 3); else if (SITE_STRONG.test(b)) add('siteBody', 1);
+  if (SITE.test(head)) add('weakHead', 1);
+  if (WEBPERSON.test(head)) add('webPersonHead', 2); else if (WEBPERSON.test(b)) add('webPerson', 1);
+  if (NEED.test(b)) add('need', 1);
+  if (extractBudget(text)) add('budget', 1);
+  if (freelance) add('freelance', 1);
+  const vac = new Set((b.match(new RegExp(VACANCY.source, 'giu')) ?? []).map((x) => x.toLowerCase())).size, tpl = (b.match(new RegExp(VACANCY_HEAD.source, 'giu')) ?? []).length;
+  add('vacancy', -(freelance ? Math.min(2 * (vac + tpl), 6) : Math.min(3 * vac + 2 * tpl, 12)));
+  if (BUILD_NOUN.test(b.slice(0, 90))) add('buildNoun', 3);
+  if (FIRST_PERSON.test(b)) add('firstPerson', 2);
+  if (NONWEB.test(head) && !SITE_STRONG.test(head) && !WEBPERSON.test(head)) add('nonweb', -3);
+  add('provider', -provider * 2);
+  return P;
 }
+
+export const requestScore = (text: string): number => Object.values(scoreParts(text)).reduce((a, b) => a + b, 0);
+
+
+/** Текст похож на просьбу заказчика, которому нужен сайт. */
+export const isSiteRequest = (text: string): boolean => requestScore(text) >= 4;
+
 const CUR = '(?:€|eur(?:o|os)?(?![\\p{L}])|евро|usd(?![\\p{L}])|\\$|долл\\p{L}*|руб\\p{L}*|₽|rub(?![\\p{L}])|грн|₴|uah(?![\\p{L}])|£|gbp(?![\\p{L}])|zł|pln(?![\\p{L}]))';
 const NUM = '\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+(?:[.,]\\d+)?';
 const K = '(?:\\s?(?:к|k|тыс\\.?|тысяч\\p{L}*)(?![\\p{L}]))?';
@@ -193,8 +229,12 @@ export function extractBudget(text: string): string | undefined {
   }
   const lead = new RegExp(`(€|\\$|£)\\s*(${NUM})`, 'u').exec(text);
   if (lead) return `${amount(lead[2]!, '')} ${lead[1]}`;
-  const word = /(?:бюджет|budget|budžets|budzets|оплата|гонорар|за проект)[^\d\n]{0,12}(\d[\d ]{1,8}\d|\d)/i.exec(text);
-  return word ? `${word[1]!.replace(/ /g, '')} (валюта не указана)` : undefined;
+  const word = /(?:бюджет|budget|budžets|budzets|оплата|гонорар|за проект)[^\d\n]{0,12}(\d[\d ]{0,8}\d|\d)(?:\s*[-–—]\s*(\d[\d ]{0,8}\d|\d))?(\s*(?:тыс\p{L}*\.?|к|k)(?![\p{L}]))?/iu.exec(text);
+  if (!word) return undefined;
+  const mult = word[3] ? 1000 : 1;
+  const lo = Number(word[1]!.replace(/ /g, '')) * mult, hi = word[2] ? Number(word[2].replace(/ /g, '')) * mult : 0;
+  if (lo < 10) return undefined; // «бюджет 2 сайта» и подобное
+  return `${lo}${hi ? `-${hi}` : ''} (валюта не указана)`;
 }
 
 export interface Contacts { email?: string; phone?: string; tg?: string }
@@ -331,4 +371,19 @@ export function parseManual(text: string): { url: string; title: string } | null
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
   const note = text.replace(m[1]!, '').trim().replace(/\s+/g, ' ');
   return { url: u.toString(), title: (note || u.hostname + u.pathname).slice(0, 200) };
+}
+
+/** Каналы, которые бот подключает сам. Версия нужна, чтобы новые каналы из обновлений добавлялись, а удалённые вами не возвращались. */
+export const DEFAULT_CHANNELS: { name: string; since: number; note: string }[] = [
+  { name: 'zakaz_design', since: 1, note: 'заказы на дизайн и сайты, контакт заказчика в тексте' },
+  { name: 'webdesign_jobs', since: 1, note: 'веб-дизайн и Tilda, прямые заказы с контактами' },
+];
+export const CHANNEL_SEED_VERSION = Math.max(...DEFAULT_CHANNELS.map((c) => c.since));
+
+/** Какие каналы нужно добавить к списку пользователя. Возвращает null, если добавлять нечего. */
+export function seedChannels(current: string[], seededVersion: number): { channels: string[]; version: number } | null {
+  if (seededVersion >= CHANNEL_SEED_VERSION) return null;
+  const have = new Set(current.map((c) => c.toLowerCase()));
+  const add = DEFAULT_CHANNELS.filter((c) => c.since > seededVersion && !have.has(c.name.toLowerCase())).map((c) => c.name);
+  return { channels: [...current, ...add].slice(0, 30), version: CHANNEL_SEED_VERSION };
 }
