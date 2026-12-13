@@ -1,0 +1,9 @@
+{
+  "name": "leadhunter",
+  "private": true,
+  "workspaces": ["server"],
+  "scripts": {
+    "test": "npm test --workspace server",
+    "typecheck": "npm run typecheck --workspace server"
+  }
+}

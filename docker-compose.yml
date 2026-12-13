@@ -1,0 +1,14 @@
+services:
+  leadhunter:
+    build: .
+    restart: unless-stopped        # переживает перезагрузку компьютера
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - leadhunter-data:/data
+    # Порт открыт только на самом компьютере. Наружу его выставляет туннель или Caddy (см. README).
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+volumes:
+  leadhunter-data:
