@@ -105,32 +105,95 @@ export function parseChannelName(input: string): string | null {
   return CHANNEL_RE.test(t) ? t : null;
 }
 
-const OBJ = /(сайт|лендинг|landing|интернет[- ]магазин|веб[- ]?(?:сайт|разработ|дизайн|приложен|страниц)|wordpress|вордпресс|тильд|tilda|shopify|woocommerce|opencart|mājaslap|mājas lap|vietn[eēi]s? (?:izstr|izveid|dizain)|interneta veikal|website|web ?site|web ?page|web ?design|online store|e-?shop|web ?app)/i;
-const REQ = /(задач[аи]:?|кто (?:работает|может|сделает|умеет|делает)|оплата:|бюджет:|нужен|нужна|нужно|нужны|требуется|требуются|ищу|ищем|необходим|надо|хочу заказать|хочу сделать|закажу|заказать|разработать|сделать|создать|доработать|переделать|vajag|vajadzīg|meklēju|meklējam|nepieciešam|gribu|vēlos|jāizstrādā|jāizveido|\bneed|looking for|want|require|wanted|hiring|looking to)/i;
-const PROVIDER = /(предлагаю|предлагаем|делаю сайт|создаю|разрабатываю|выполню|возьмусь|возьму заказ|беру заказы|ищу (?:заказ|клиент|работ)|услуги|портфолио|студия|закажите|закажи у нас|скидк|акци[яи]|i offer|i will|we offer|our services|portfolio|available for|looking for (?:work|clients|projects)|piedāvāju|piedāvājam|veicu|izstrādāju|taisu|pakalpojum)/i;
-const VACANCY = /(вакансия|vacanc|в штат|оклад|зарплат|full[- ]?time|резюме|resume|\bcv\b|darba piedāvājums|atalgojums|\bсвободн\w+ вакан)/i;
+// Слова ищем без \b (он не работает с кириллицей): граница слова задаётся через \p{L}.
+const L = '(?<![\\p{L}\\p{N}])';
+const rx = (src: string) => new RegExp(src, 'iu');
+const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+/** Текст в двух видах: как есть и без диакритики (латышские слова пишут и так, и так). Шаблоны разных языков друг другу не мешают. */
+const both = (t: string) => `${t.toLowerCase()}\n${fold(t)}`;
 
-/** Текст похож на просьбу заказчика сделать сайт, а не на рекламу исполнителя или вакансию. */
+/** Что нужно: сайт во всех его видах, конструкторы и CMS, магазины, лендинги, верстка. */
+const SITE = rx(`${L}(?:` + [
+  'сайт', 'веб-?сайт', 'web-?сайт', 'лендинг', 'одностраничн', 'визитк', 'интернет-?магазин', 'онлайн-?магазин', 'интернет-?витрин', 'веб-?магазин', 'интернет-?проект', 'интернет-?ресурс', 'веб-?ресурс', 'интернет-?портал', 'веб-?портал', 'портал',
+  'веб-?страниц', 'веб-?проект', 'веб-?приложен', 'веб-?разработ', 'веб-?дизайн', 'web-?разработ', 'web-?дизайн', 'web-?приложен', 'страниц\\p{L}* в интернет', 'страниц\\p{L}* для бизнес',
+  'wordpress', 'вордпресс', 'ворд-?пресс', 'тильд', 'tilda', 'wix', 'shopify', 'шопифай', 'woocommerce', 'вукоммерс', 'opencart', 'опенкарт', 'prestashop', 'magento', 'bitrix', 'битрикс', 'joomla', 'drupal', 'webflow', 'squarespace', 'elementor', 'зеро-?блок', 'insales', 'инсейлс', 'nethouse', 'ucoz', 'cms',
+  'верстк', 'верстат', 'верстальщик', 'html', 'фронтенд', 'front-?end', 'дизайн\\p{L}* (?:сайта|страниц|интерфейс)', 'ui/ux', 'ux/ui', 'ux-?дизайн', 'ui-?дизайн',
+  'website', 'web ?site', 'web ?page', 'webpage', 'landing', 'web ?shop', 'webshop', 'online ?shop', 'online ?store', 'e-?shop', 'e-?commerce', 'ecommerce', 'web ?design', 'web ?dev', 'web ?app', 'one-?pager', 'one-?page', 'web ?portal', 'portfolio site', 'homepage', 'home page',
+  'majaslap', 'majas lap', 'timeklvietn', 'timekla vietn', 'timekla lap', 'timekla vide', 'interneta vietn', 'interneta lap', 'interneta veikal', 'interneta katalog', 'interneta resurs', 'e-?veikal', 'eveikal', 'e-?komerc', 'vietn(?:e|es|i|u)? (?:izstrad|izveid|dizain|uzlab|atjaun)', 'lapas? (?:izstrad|izveid|dizain|uzlab|atjaun)', 'web ?lap', 'vizitkartes lap', 'sait(?:s|u|a|am|i)(?![\\p{L}])',
+].join('|') + `)`);
+/** «build a site» по-английски, где «site» стоит отдельно от слов «web»/«online». */
+const SITE_EN = rx(`${L}(?:build|create|make|develop|redesign|fix|launch|need|want|update|revamp)\\s+(?:\\p{L}+\\s+){0,2}sites?(?![\\p{L}])`);
+const hasSite = (b: string) => SITE.test(b) || SITE_EN.test(b);
+
+/** Исполнитель, которого ищут. */
+const PERSON = rx(`${L}(?:разработчик|веб-?мастер|веб-?дизайнер|дизайнер|верстальщик|программист|исполнител|фрилансер|специалист|подрядчик|студи|мастер|агентств|команд|человек|кто-?то|developer|designer|freelancer|expert|specialist|agency|contractor|someone|anyone|programmer|coder|izstrādātāj|izstradatâj|izstradatāj|veidotāj|veidotaj|dizainer|programmētāj|programmetaj|speciālist|specialist|meistar|uzņēmum|uznemum|kāds|kads)`);
+
+/** Глаголы и слова, которыми заказчик выражает потребность. */
+const NEED = rx(`${L}(?:` + [
+  'нужен', 'нужна', 'нужно', 'нужны', 'необходим', 'требуется', 'требуются', 'потребуется', 'надо', 'надобно', 'хочу', 'хотим', 'хотел(?:а|и)? бы', 'желаю', 'ищу', 'ищем', 'ищет', 'ищут', 'ищется', 'подыскива', 'разыскива', 'в поиске', 'заказать', 'закажу', 'закажем', 'заказыва', 'разработать', 'разработайте', 'сделать', 'сделайте', 'создать', 'создайте', 'построить', 'собрать', 'запустить', 'переделать', 'обновить', 'доработать', 'исправить', 'починить', 'перенести', 'адаптировать', 'оптимизировать', 'нарисовать', 'настроить', 'подключить',
+  'кто (?:сделает|может|возьм|умеет|работает|занимается|делает|поможет)', 'помогите', 'подскажите', 'посоветуйте', 'порекомендуйте', 'сколько стоит', 'какова стоимость', 'за сколько', 'оцените', 'просчитайте', 'задача', 'техзадание', 'тз', 'бюджет', 'оплата', 'гонорар', 'заказ', 'срочно',
+  'vajag', 'vajadzīg', 'vajadzig', 'vajadzēs', 'vajadzes', 'nepieciešam', 'nepieciesam', 'meklēju', 'meklēj', 'meklej', 'meklē', 'gribu', 'vēlos', 'velos', 'vēlamies', 'velamies', 'jāizveido', 'jaizveido', 'jāizstrādā', 'jaizstrada', 'jāuztaisa', 'juztaisa', 'jātaisa', 'jataisa', 'jāatjauno', 'jaatjauno', 'jāuzlabo', 'uztaisīt', 'uztaisit', 'uztaisiet', 'izveidot', 'izstrādāt', 'izstradat', 'pasūtīt', 'pasutit', 'kas var', 'kas varētu', 'kas uztaisīs', 'kas izveidos', 'kas strādā', 'palīdziet', 'palidziet', 'iesakiet', 'ieteiciet', 'cik maksā', 'cik maksa', 'budžets', 'budzets', 'uzdevums', 'pasūtījums', 'steidzami',
+  'need', 'needs', 'needed', 'looking for', 'look for', 'seeking', 'searching for', 'want', 'wanted', 'require', 'required', 'hire', 'hiring', 'build', 'create', 'make me', 'develop', 'redesign', 'quote', 'how much', 'anyone who can', 'who can', 'recommend', 'suggest', 'help with', 'budget', 'urgent', 'asap', 'project',
+].join('|') + `)`);
+
+/** Сильный признак заказчика: «нужен/ищу/vajag/need» и в пределах строки сайт или исполнитель. */
+const STRONG_VERBS = rx(`${L}(?:нужен|нужна|нужно|нужны|необходим\\p{L}*|требуется|требуются|потребуется|ищу|ищем|ищется|подыскива\\p{L}*|хочу|хотим|надо|закажу|заказать|разработать|создать|сделать|переделать|доработать|vajag|vajadzīg\\p{L}*|vajadzig\\p{L}*|nepieciešam\\p{L}*|nepieciesam\\p{L}*|meklēju|meklēj\\p{L}*|meklej\\p{L}*|gribu|vēlos|velos|need|needs|looking for|seeking|want|wanted|require|hiring|hire)(?![\\p{L}])`);
+const QUESTION_PRICE = rx(`(?:сколько стоит|какова стоимость|за сколько|цена вопроса|cik maksā|cik maksa|how much|price for|quote for)`);
+const FREELANCE = rx(`(?:фриланс|разов|проектн|подряд|одноразов|на проект|под проект|freelance|one-?time|project[- ]based|b2b|uz līguma|uzņēmuma līgum|uznemuma ligum|контракт)`);
+
+/** Реклама исполнителей, поиск работы, зазывалы «Вам нужен сайт?». */
+const PROVIDER = rx(`(?:` + [
+  `${L}предлагаю`, `${L}предлагаем`, `${L}делаю(?![\\p{L}])`, `${L}создаю`, `${L}разрабатываю`, `${L}изготавлива`, `${L}оказыва\\p{L}* услуг`, `${L}выполню`, `${L}выполняем`, `${L}возьмусь`, `${L}возьму заказ`, `${L}беру заказы`, `${L}принимаю заказы`,
+  'под ключ', 'от \\d[\\d ]* ?(?:€|eur|евро|руб|₽|\\$)', 'портфолио', 'наши работы', 'мои работы', 'закажите', 'закажи у нас', 'скидк', `${L}акци[яи]`, 'пишите в (?:лс|личку|директ)', 'опыт работы \\d', 'опыт \\d+ лет', 'стаж \\d',
+  `${L}ищу (?:заказ|клиент|работ|проект|подработ|стажиров)`, `${L}ищем (?:клиент|заказчик)`, 'резюме', 'в поиске (?:заказ|работ|клиент)', 'готов(?:а)? взяться', 'доступен для', 'свободен для',
+  '(?:вам|вашему бизнесу|вашего бизнеса|для вашего|вашей компании|для вашей)[^.\\n]{0,20}(?:нужен|нужна|сайт|лендинг|магазин)', '(?:нужен|нужна|хотите|нет) (?:вам )?(?:сайт|лендинг|интернет-?магазин)\\?',
+  `${L}i offer`, `${L}i will`, `${L}i can (?:build|create|make|design)`, `${L}we offer`, `${L}we build`, `${L}we create`, `${L}we design`, `${L}we develop`, 'our team', 'our services', 'my services', 'portfolio', 'available for', 'hire me', 'looking for (?:work|clients|projects|customers|freelance)', 'open for projects', 'starting from', 'need a (?:web)?site\\?', 'want a (?:web)?site\\?', 'get your', 'your (?:web)?site\\b',
+  'piedāvāju', 'piedāvājam', 'piedavaju', 'piedavajam', 'veicu', 'izstrādāju', 'izstradaju', 'taisu(?![\\p{L}])', 'veidoju', 'mūsu komand', 'musu komand', 'mūsu pakalpojum', 'musu pakalpojum', 'atlaide', 'vai jums vajag', 'vai vēlaties', 'vai velaties', 'vai nepieciešam',
+].join('|') + `)`);
+/** Исполнитель ищет работу или клиентов: это не заказ, даже если рядом написано «ищу» и «сайт». */
+const SEEKER = rx(`(?:${L}ищу (?:заказ|клиент|работ|проект|подработ|стажиров)|${L}ищем (?:клиент|заказчик)|в поиске (?:заказ|работ|клиент)|резюме|${L}resume|готов(?:а)? (?:взяться|к работе|на удал)|${L}hire me|looking for (?:work|clients|projects|customers)|open for (?:work|projects)|available for (?:hire|work|projects)|meklēju darbu|meklēju pasūtījum|meklēju klientus|meklēju klientus)`);
+const PROVIDER_G = new RegExp(PROVIDER.source, 'giu');
+
+/** Вакансии со штатом и зарплатой; фриланс и разовые проекты сюда не относятся. */
+const VACANCY = rx(`(?:вакансия|vacanc|в штат|штатн|оклад|зарплат|заработная плата|full[- ]?time|part[- ]?time|полная занятость|частичная занятость|трудоустр|на постоянн|релокац|relocation|sociālā|socialais pakets|atalgojums|darba līgums|darba ligums|darba piedāvājums|darba piedavajums|salary|\\bcv\\b|on-?site|офис)`);
+
+/** Текст похож на просьбу заказчика, которому нужен сайт. Приоритет у полноты: лучше лишнее объявление, чем пропущенный заказ. */
 export function isSiteRequest(text: string): boolean {
-  if (text.length < 25 || text.length > 3500) return false;
-  return OBJ.test(text) && REQ.test(text) && !PROVIDER.test(text) && !VACANCY.test(text);
-}
-
-const CUR = '(?:€|eur(?:o|os)?\\b|евро|usd\\b|\\$|долл\\w*|руб\\w*|₽|rub\\b)';
-const NUM = '\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+(?:[.,]\\d+)?';
-const curName = (c: string) => (/€|eur|евро/i.test(c) ? '€' : /\$|usd|долл/i.test(c) ? '$' : '₽');
-
-/** Бюджет как его написал заказчик: «300-500 €», «до 1000 €». */
-export function extractBudget(text: string): string | undefined {
-  const range = new RegExp(`(?:(до|от|up to|from)\\s*)?(${NUM})(?:\\s*(?:-|–|—|до|to)\\s*(${NUM}))?\\s*(${CUR})`, 'i').exec(text);
-  if (range) {
-    const clean = (x: string) => x.replace(/[  ]/g, '');
-    const pre = range[1] ? `${/до|up/i.test(range[1]) ? 'до' : 'от'} ` : '';
-    return `${pre}${clean(range[2]!)}${range[3] ? `-${clean(range[3])}` : ''} ${curName(range[4]!)}`;
+  if (text.length < 12 || text.length > 4000) return false;
+  const b = both(text);
+  if (!hasSite(b)) return false;
+  if (SEEKER.test(b)) return false;
+  if (VACANCY.test(b) && !FREELANCE.test(b)) return false;
+  const hits = new Set((b.match(PROVIDER_G) ?? []).map((x) => x.toLowerCase())).size;
+  let strong = false;
+  for (const m of b.matchAll(new RegExp(STRONG_VERBS.source, 'giu'))) {
+    const tail = b.slice(m.index!, m.index! + 110);
+    if (hasSite(tail) || PERSON.test(tail)) { strong = true; break; }
   }
-  const lead = new RegExp(`(€|\\$)\\s*(${NUM})`).exec(text);
-  if (lead) return `${lead[2]!.replace(/[  ]/g, '')} ${lead[1]}`;
-  const word = /(?:бюджет|budget|budžets)[^\d\n]{0,12}(\d[\d ]{1,8}\d|\d)/i.exec(text);
+  if (!strong) for (const m of b.matchAll(new RegExp(QUESTION_PRICE.source, 'giu'))) if (hasSite(b.slice(m.index!, m.index! + 110))) { strong = true; break; }
+  if (strong) return hits < 2;
+  return hits === 0 && NEED.test(b);
+}
+const CUR = '(?:€|eur(?:o|os)?(?![\\p{L}])|евро|usd(?![\\p{L}])|\\$|долл\\p{L}*|руб\\p{L}*|₽|rub(?![\\p{L}])|грн|₴|uah(?![\\p{L}])|£|gbp(?![\\p{L}])|zł|pln(?![\\p{L}]))';
+const NUM = '\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+(?:[.,]\\d+)?';
+const K = '(?:\\s?(?:к|k|тыс\\.?|тысяч\\p{L}*)(?![\\p{L}]))?';
+const curName = (c: string) => (/€|eur|евро/i.test(c) ? '€' : /\$|usd|долл/i.test(c) ? '$' : /£|gbp/i.test(c) ? '£' : /грн|₴|uah/i.test(c) ? '₴' : /zł|pln/i.test(c) ? 'zł' : '₽');
+const amount = (n: string, k: string) => { const v = Number(n.replace(/[  ]/g, '').replace(',', '.')); return String(k ? Math.round(v * 1000) : v).replace(/\.0+$/, ''); };
+
+/** Бюджет как его написал заказчик: «300-500 €», «до 1000 €», «5к ₽». */
+export function extractBudget(text: string): string | undefined {
+  const range = new RegExp(`(?:(до|от|up to|from|līdz|no)\\s*)?(${NUM})(${K})(?:\\s*(?:-|–|—|до|to|līdz)\\s*(${NUM})(${K}))?\\s*(${CUR})`, 'iu').exec(text);
+  if (range) {
+    const pre = range[1] ? `${/до|up|līdz/i.test(range[1]) ? 'до' : 'от'} ` : '';
+    const k1 = range[3] ? 'k' : '', k2 = range[5] ? 'k' : '';
+    const hi = range[4] ? `-${amount(range[4], k2)}` : '';
+    // «5-10к»: тысячи относятся к обоим числам
+    const lo = amount(range[2]!, k1 || (range[4] && k2 ? 'k' : ''));
+    return `${pre}${lo}${hi} ${curName(range[6]!)}`;
+  }
+  const lead = new RegExp(`(€|\\$|£)\\s*(${NUM})`, 'u').exec(text);
+  if (lead) return `${amount(lead[2]!, '')} ${lead[1]}`;
+  const word = /(?:бюджет|budget|budžets|budzets|оплата|гонорар|за проект)[^\d\n]{0,12}(\d[\d ]{1,8}\d|\d)/i.exec(text);
   return word ? `${word[1]!.replace(/ /g, '')} (валюта не указана)` : undefined;
 }
 
@@ -141,9 +204,12 @@ export function extractContacts(text: string, channel: string): Contacts {
   out.email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text)?.[0].toLowerCase();
   for (const m of text.matchAll(/(?<![\w.])@([A-Za-z][A-Za-z0-9_]{4,31})\b(?!\.\w)/g)) if (m[1]!.toLowerCase() !== channel.toLowerCase() && !/bot$/i.test(m[1]!)) { out.tg = `@${m[1]}`; break; }
   if (!out.tg) for (const m of text.matchAll(/t\.me\/([A-Za-z][A-Za-z0-9_]{4,31})\b/g)) if (!['s', 'joinchat', channel.toLowerCase()].includes(m[1]!.toLowerCase()) && !/bot$/i.test(m[1]!)) { out.tg = `@${m[1]}`; break; }
-  for (const m of text.matchAll(/(?<![\w@])(\+?\d[\d\s().-]{6,17}\d)(?![\w])/g)) {
+  if (!out.tg) { const lab = /(?:telegram|телеграм\p{L}*|тг|tg|tlg|телега)\s*[:\-–—]?\s*@?([A-Za-z][A-Za-z0-9_]{4,31})/iu.exec(text); if (lab && lab[1]!.toLowerCase() !== channel.toLowerCase() && !/bot$/i.test(lab[1]!)) out.tg = `@${lab[1]}`; }
+  const wa = /wa\.me\/\+?(\d{8,15})/i.exec(text);
+  if (wa) out.phone = `+${wa[1]}`;
+  if (!out.phone) for (const m of text.matchAll(/(?<![\w@])(\+?\(?\d[\d\s().-]{6,17}\d)(?![\w])/g)) {
     const digits = m[1]!.replace(/\D/g, '');
-    const ok = m[1]!.startsWith('+') ? digits.length >= 9 && digits.length <= 15 : digits.length === 8 && /^[2467]/.test(digits);
+    const ok = m[1]!.startsWith('+') ? digits.length >= 9 && digits.length <= 15 : (digits.length === 8 && /^[2467]/.test(digits)) || (digits.length === 11 && digits.startsWith('371'));
     const after = text.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 14);
     if (ok && !new RegExp(`^\\s*${CUR}`, 'i').test(after)) { out.phone = m[1]!.replace(/\s+/g, ' ').trim(); break; }
   }
@@ -169,7 +235,6 @@ export function parseChannelHtml(html: string): ChannelPost[] {
 export function postToAd(channel: string, p: ChannelPost): AdCandidate | null {
   if (!isSiteRequest(p.text)) return null;
   const c = extractContacts(p.text, channel);
-  if (!c.email && !c.phone && !c.tg) return null; // без контакта написать некому
   const first = p.text.split('\n').map((l) => l.trim()).find((l) => l.length > 3) ?? p.text;
   return { source: 'telegram', extId: `${channel}/${p.id}`, title: first.slice(0, 140), org: `@${channel}`, url: `https://t.me/${channel}/${p.id}`, publishedAt: p.date, budget: extractBudget(p.text), details: p.text, ...c };
 }
@@ -177,7 +242,7 @@ export function postToAd(channel: string, p: ChannelPost): AdCandidate | null {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Последние посты канала (до 3 страниц, пока посты не станут старше допустимого возраста). */
-export async function fetchChannel(fetchFn: FetchFn, channel: string, now: Date, maxAgeDays: number, pages = 3): Promise<AdCandidate[]> {
+export async function fetchChannel(fetchFn: FetchFn, channel: string, now: Date, maxAgeDays: number, pages = 8): Promise<AdCandidate[]> {
   const out: AdCandidate[] = [];
   const cutoff = new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString().slice(0, 10);
   let before: number | undefined;
@@ -191,7 +256,7 @@ export async function fetchChannel(fetchFn: FetchFn, channel: string, now: Date,
     const oldest = posts.reduce((a, b) => (a.id < b.id ? a : b));
     if (oldest.date < cutoff || oldest.id <= 1) break;
     before = oldest.id;
-    await sleep(800);
+    await sleep(process.env.VITEST ? 0 : 800);
   }
   return out;
 }

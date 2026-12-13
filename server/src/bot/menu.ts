@@ -112,6 +112,7 @@ function adCard(c: BotCtx, ad: Ad, sc: 'n' | 'a', notice?: string): Reply {
     `Источник: ${esc(SOURCE_RU[ad.source])} · опубликовано ${dayRu(ad.published_at)}`,
     `Бюджет: ${ad.budget ? `<b>${esc(ad.budget)}</b>` : 'не указан'}`,
     ...(ad.deadline ? [`Срок подачи: <b>${dayRu(ad.deadline)}</b>`] : []),
+    ...(!ad.tg && !ad.email && !ad.phone ? ['Контакт в тексте не найден: откройте объявление и напишите автору или администратору канала.'] : []),
     ...(ad.tg ? [`Telegram: ${esc(ad.tg)}`] : []),
     ...(ad.email ? [`Почта: ${esc(ad.email)}`] : []),
     ...(ad.phone ? [`Телефон: ${esc(ad.phone)}`] : []),

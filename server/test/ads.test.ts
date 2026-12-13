@@ -52,6 +52,72 @@ describe('закупки IUB', () => {
 const post = (id: number, text: string, date = '2026-12-12') => `<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message" data-post="zakazy_lv/${id}"><div class="tgme_widget_message_text js-message_text" dir="auto">${text}</div><div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/zakazy_lv/${id}"><time datetime="${date}T09:15:00+00:00" class="time">09:15</time></a></div></div></div>`;
 const page = (...posts: string[]) => `<html><body><div class="tgme_widget_message_history">${posts.join('\n')}</div></body></html>`;
 
+const YES = [
+ 'Нужен сайт для кафе в Риге, бюджет 500 €',
+ 'Нужна помощь с созданием сайта для моей мастерской',
+ 'Необходимо сделать интернет-магазин на WooCommerce',
+ 'Требуется разработать лендинг для стоматологии, оплата 300 евро',
+ 'Ищу веб-дизайнера для редизайна сайта, фриланс',
+ 'Ищем разработчика сайта на проект, бюджет обсуждаем',
+ 'Хочу заказать сайт-визитку для салона красоты',
+ 'Кто сможет сделать сайт на Тильде? Срочно',
+ 'Кто делает сайты? Нужен корпоративный сайт для строительной компании',
+ 'Подскажите, сколько стоит сделать сайт для небольшого бизнеса в Латвии?',
+ 'Посоветуйте, кто может сделать лендинг недорого',
+ 'Задача: перенести сайт с WordPress на Shopify. Оплата 400 €',
+ 'Нужен верстальщик на разовый проект, макет в Figma, 200 евро',
+ 'Нужно доработать сайт на Битрикс, добавить форму заказа',
+ 'Надо обновить сайт компании, старый не открывается на телефоне',
+ 'Ищу программиста для создания интернет-магазина, бюджет до 1500 €',
+ 'Требуется специалист по Wordpress, нужно починить сайт',
+ 'Срочно нужен человек, чтобы собрать лендинг на Tilda. 5к руб',
+ 'Нужна страница в интернете для моего бизнеса. Кто возьмется?',
+ 'Vajag mājaslapu frizētavai, budžets 300 EUR. Zvanīt +37126123456',
+ 'Meklēju cilvēku, kas uztaisīs mājas lapu manam uzņēmumam',
+ 'Nepieciešams interneta veikals ar Woocommerce, cena līdz 1000 eur',
+ 'Vajadzīga mājaslapa kafejnīcai. Kas var izveidot?',
+ 'Cik maksā uztaisīt mājaslapu nelielam uzņēmumam?',
+ 'Meklējam izstrādātāju mūsu tīmekļvietnes atjaunošanai, līgums uz projektu',
+ 'Lūdzu ieteikt kādu, kas taisa mājaslapas, vajag landing lapu',
+ 'Vēlos pasūtīt vizītkartes lapu savam bizness',
+ 'Jāizveido interneta veikals, kas var palīdzēt?',
+ 'Need a website for my restaurant, budget $800. DM me',
+ 'Looking for a web developer to redesign our company site, freelance',
+ 'Looking for someone to build a Shopify store, budget 1000 EUR',
+ 'Hiring a freelancer to create a landing page, one-time project',
+ 'Anyone who can build a WordPress site? Need quote',
+ 'How much for a simple website for a small business in Riga?',
+ 'We need a new website for our clinic. Budget 2000 €, contact info@clinic.lv',
+ 'Разработка лендинга на Tilda для компании\nНужно создать лендинг с формой\n\nОплата: 10-15 000 ₽\nПишите @gotoisland',
+ 'Заказ: интернет-магазин одежды. Бюджет 2к евро',
+ 'Помогите с сайтом: не работает форма обратной связи на WordPress',
+ 'Хочу сделать сайт для своей фирмы, не знаю с чего начать, подскажите',
+ 'нужен веб-разработчик для создания веб-приложения, проект на 2 месяца',
+'сайт нужен срочно','Нужен сайт для кафе','Кто-нибудь делал сайты на Webflow? Нужна помощь','ищу того, кто сделает сайт для магазина','Vajag web lapu uzņēmumam','Mājaslapas izveide uzņēmumam. Budžets 500 eur','Нужен дизайн сайта (Figma), 300 евро','Looking for a Wix expert to fix my website',"Hi! I need help with my WordPress website, it's down",'Заказчик ищет исполнителя на создание сайта','Создание сайта для автосервиса. Бюджет 800. Контакты @x_user','Нужен сайт на WordPress. Кто готов?','Ищу студию для разработки сайта, бюджет 3000 евро','Требуется переделать сайт, он старый и медленный','Vajadzīgs interneta veikals ar maksājumu integrāciju','Нужен интернет магазин на Шопифай, срочно','Мне нужен сайт-портфолио для фотографа','Need an e-commerce store built on Shopify. Budget 1500 EUR','Нужна доработка сайта — добавить корзину и оплату','Пожалуйста, посоветуйте веб-студию в Риге для создания сайта'
+];
+const NO = [
+ 'Делаю сайты под ключ от 90 €. Портфолио в профиле. Пишите в лс',
+ 'Предлагаю создать лендинг за 150 €, скидка 10% до конца месяца',
+ 'Ищу заказы на разработку сайтов, опыт 5 лет',
+ 'Вам нужен сайт? Закажите у нас, разработка от 99 €',
+ 'Нужен сайт? Мы создаём сайты и интернет-магазины под ключ',
+ 'Вакансия: нужен веб-разработчик в штат, зарплата 2000 €, офис в Риге',
+ 'Ищем front-end разработчика full-time, зарплата от 3000 €',
+ 'Es veidoju mājaslapas, piedāvāju pakalpojumus un atlaides',
+ 'Vai jums vajag mājaslapu? Mūsu komanda izstrādā lapas no 99 EUR',
+ 'We offer website design and development. Need a website? Contact us',
+ 'I will build your website, portfolio available. Hire me',
+ 'Looking for clients: web design freelancer available for projects',
+ 'Нужна машина на выходные, пишите',
+ 'Продам ноутбук, недорого, 300 евро',
+ 'Вакансия: ищем администратора в салон, полная занятость',
+ 'Курс по созданию сайтов на Tilda, запишитесь со скидкой',
+ 'Погода сегодня хорошая, сайт Погоды недоступен',
+ 'Резюме: веб-дизайнер, ищу работу, опыт 3 года',
+ 'Ищу работу веб-разработчиком, готов на удалёнку',
+ 'Hello everyone',
+];
+
 describe('заказчики: распознавание объявлений', () => {
   it('просьба сделать сайт проходит на русском, латышском и английском', () => {
     expect(isSiteRequest('Нужен сайт для кафе в Риге, бюджет 500 €. Писать @ivan_riga')).toBe(true);
@@ -60,6 +126,14 @@ describe('заказчики: распознавание объявлений', 
     expect(isSiteRequest('Кто работает с Тильдой?\n\nЗадача: перенести сайт с Битрикса на Тильду, оплата 15 000 ₽. Пишите @designer_riga')).toBe(true);
     expect(extractBudget('Оплата: 10-15 000 ₽')).toBe('10-15000 ₽');
     expect(isSiteRequest('Looking for a developer to build a website for my restaurant, budget $800')).toBe(true);
+  });
+  it('полнота: ни одна из ' + YES.length + ' реальных формулировок заказа не пропускается', () => {
+    const missed = YES.filter((t) => !isSiteRequest(t));
+    expect(missed).toEqual([]);
+  });
+  it('точность: реклама исполнителей, поиск работы, вакансии и посторонние темы отбрасываются', () => {
+    const wrong = NO.filter((t) => isSiteRequest(t));
+    expect(wrong).toEqual([]);
   });
   it('реклама исполнителей и вакансии отбрасываются', () => {
     expect(isSiteRequest('Делаю сайты под ключ, портфолио в профиле. Нужен сайт? Пишите')).toBe(false);
@@ -83,6 +157,10 @@ describe('заказчики: бюджет и контакты', () => {
     expect(extractBudget('бюджет 700, сроки горят')).toBe('700 (валюта не указана)');
     expect(extractBudget('Нужен сайт, цену обсудим')).toBeUndefined();
     expect(extractBudget('Звоните 26123456, нужен сайт')).toBeUndefined();
+    expect(extractBudget('Лендинг за 5к руб')).toBe('5000 ₽');
+    expect(extractBudget('Магазин, бюджет 2к евро')).toBe('2000 €');
+    expect(extractBudget('Сайт от 300 до 500 €')).toBe('от 300-500 €');
+    expect(extractBudget('Нужен сайт, 800 грн')).toBe('800 ₴');
   });
   it('контакты: почта, телефон, Telegram; собственный канал и боты не считаются', () => {
     const c = extractContacts('Пишите @zakazy_lv или @Ivan_Riga, почта Ivan@Firma.lv, тел +371 26 123 456', 'zakazy_lv');
@@ -90,6 +168,9 @@ describe('заказчики: бюджет и контакты', () => {
     expect(extractContacts('Звоните 26123456', 'x').phone).toBe('26123456');
     expect(extractContacts('Цена 25000000 евро, @helper_bot', 'x')).toEqual({});
     expect(extractContacts('Контакт: https://t.me/anna_design', 'zakazy_lv').tg).toBe('@anna_design');
+    expect(extractContacts('Телеграм: maria_riga, нужен сайт', 'x').tg).toBe('@maria_riga');
+    expect(extractContacts('Пишите в WhatsApp https://wa.me/37129000000', 'x').phone).toBe('+37129000000');
+    expect(extractContacts('Звоните 371 26123456', 'x').phone).toBe('371 26123456');
     expect(extractContacts('Контакт: https://t.me/s/zakazy_lv', 'zakazy_lv').tg).toBeUndefined();
   });
 });
@@ -107,10 +188,12 @@ describe('Telegram-каналы', () => {
     const html = page(post(10, 'Нужен сайт<br/>для &quot;Кафе&quot; &amp; бара, <a href="https://t.me/ivan_riga">@ivan_riga</a>', '2026-12-11'), '<div class="tgme_widget_message_wrap"><div data-post="zakazy_lv/11"></div></div>');
     expect(parseChannelHtml(html)).toEqual([{ id: 10, text: 'Нужен сайт\nдля "Кафе" & бара, @ivan_riga', date: '2026-12-11' }]);
   });
-  it('пост превращается в объявление с бюджетом и контактами; без контакта пропускается', () => {
+  it('пост превращается в объявление с бюджетом и контактами; без контакта тоже сохраняется', () => {
     const ok = postToAd('zakazy_lv', { id: 5, date: '2026-12-12', text: 'Нужен сайт для салона красоты\nБюджет 400 €\nПисать @anna_beauty' });
     expect(ok).toMatchObject({ source: 'telegram', extId: 'zakazy_lv/5', title: 'Нужен сайт для салона красоты', org: '@zakazy_lv', url: 'https://t.me/zakazy_lv/5', budget: '400 €', tg: '@anna_beauty' });
-    expect(postToAd('zakazy_lv', { id: 6, date: '2026-12-12', text: 'Нужен сайт для салона красоты, бюджет 400 €' })).toBeNull();
+    expect(postToAd('zakazy_lv', { id: 6, date: '2026-12-12', text: 'Нужен сайт для салона красоты, бюджет 400 €' })).toMatchObject({ budget: '400 €' });
+    expect(postToAd('zakazy_lv', { id: 6, date: '2026-12-12', text: 'Нужен сайт для салона красоты, бюджет 400 €' })!.tg).toBeUndefined();
+    expect(postToAd('zakazy_lv', { id: 7, date: '2026-12-12', text: 'Погода хорошая' })).toBeNull();
   });
   it('канал читается постранично, пока посты не станут старыми', async () => {
     const f = fakeFetch((url) => ({

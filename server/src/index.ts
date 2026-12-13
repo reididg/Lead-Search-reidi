@@ -124,9 +124,9 @@ scheduler.register({
     if (n) log(`Проверено сайтов: ${n}`);
   },
 });
-// Объявления: госзакупки и вакансии. Раз в 3 часа, новые приходят уведомлением, не больше 5 за раз.
+// Объявления: заказчики в Telegram-каналах и госзакупки. Раз в час, новые приходят уведомлением, не больше 5 за раз.
 scheduler.register({
-  name: 'ads', intervalSeconds: 3 * 3600,
+  name: 'ads', intervalSeconds: 3600,
   run: async () => {
     const s = settings();
     if (!s.notify.adsEnabled) return;
