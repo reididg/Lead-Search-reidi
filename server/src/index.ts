@@ -92,7 +92,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
     // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
     restart: () => { setTimeout(() => void shutdown('/update'), 2000); },
   };
-}, log, config.TELEGRAM_API_ROOT, { assetBase: assets.size ? config.assetBase : undefined, assetVersion });
+}, log, config.TELEGRAM_API_ROOT, { assetBase: assets.size ? config.assetBase : undefined, assetVersion, keepIds: () => (lastBackupMsg ? [lastBackupMsg] : []) });
 
 scheduler.register({
   name: 'search', intervalSeconds: 6 * 3600,

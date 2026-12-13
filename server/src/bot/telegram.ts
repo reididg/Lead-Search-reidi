@@ -7,6 +7,8 @@ export interface TelegramOpts {
   assetBase?: string;
   /** Меняется при обновлении картинок, чтобы Telegram не показывал старые из кэша. */
   assetVersion?: string;
+  /** Сообщения, которые нельзя удалять при очистке (например, резервная копия). */
+  keepIds?: () => number[];
 }
 
 const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -45,9 +47,11 @@ export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) =
   // Уведомления о лидах: отдельные сообщения без картинки.
   const send: BotCtx['send'] = async (chatId, r) => {
     if (!r.text) return;
-    await withPlainFallback((plain) => bot.api.sendMessage(chatId, plain ? stripTags(clip(r.text!)) : clip(r.text!), {
+    const m = await withPlainFallback((plain) => bot.api.sendMessage(chatId, plain ? stripTags(clip(r.text!)) : clip(r.text!), {
       ...(plain ? {} : { parse_mode: 'HTML' as const }), link_preview_options: { is_disabled: true }, reply_markup: toKeyboard(r), disable_notification: r.silent,
     }));
+    // Запоминаем уведомление, чтобы очистка чата его не удалила.
+    ctx.update({ telegram: { keepIds: [...ctx.settings().telegram.keepIds, m.message_id].slice(-1000) } });
   };
 
   const ctx = buildCtx(send);
@@ -86,6 +90,27 @@ export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) =
     } else if (cur) await editPanel(chatId, cur, r);
     else await sendPanel(chatId, r);
   }
+
+  /** Бот не может прочитать историю чата, поэтому удаляет по номерам: сообщения в личном чате нумеруются подряд. */
+  async function cleanChat(chatId: number): Promise<number> {
+    const probe = await bot.api.sendMessage(chatId, '…', { disable_notification: true });
+    const last = probe.message_id;
+    await bot.api.deleteMessage(chatId, last).catch(() => {});
+    const keep = new Set<number>([...ctx.settings().telegram.keepIds, ...(opts.keepIds?.() ?? [])]);
+    const cur = panelId();
+    if (cur) keep.add(cur);
+    const chat = (await bot.api.getChat(chatId).catch(() => null)) as { pinned_message?: { message_id: number } } | null;
+    if (chat?.pinned_message) keep.add(chat.pinned_message.message_id);
+    for (let from = 1; from < last; from += 100) {
+      const ids: number[] = [];
+      for (let id = from; id < Math.min(from + 100, last); id++) if (!keep.has(id)) ids.push(id);
+      if (!ids.length) continue;
+      await bot.api.deleteMessages(chatId, ids).catch((e) => log(`Очистка: пачка не удалена (${e instanceof Error ? e.message : e})`));
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return last;
+  }
+  ctx.cleanChat = cleanChat;
 
   bot.on('message:text', async (m) => {
     if (m.chat.type !== 'private') return;

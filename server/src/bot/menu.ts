@@ -153,7 +153,8 @@ function settingsScreen(c: BotCtx, notice?: string): Reply {
       [{ text: `Тихие часы: ${quiet}`, data: 'se:quiet' }],
       [{ text: `Google в день: ${s.search.googleDailyRequests}`, data: 'se:daily' }, { text: `Бюджет: ${s.budget.monthlyEurCap} €`, data: 'se:budget' }],
       [{ text: 'Ссылка на портфолио', data: 'se:portfolio' }],
-      [{ text: 'Перезапустить бота', data: 'rs' }, MENU_BTN],
+      [{ text: 'Очистить чат', data: 'cl' }, { text: 'Перезапустить бота', data: 'rs' }],
+      [MENU_BTN],
     ],
   };
 }
@@ -296,6 +297,14 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     }
     case 'su': return [withMenu({ text: statusText(c), image: 'status', buttons: [[{ text: 'Обновить', data: 'su' }]] })];
     case 'hp': return [withMenu({ text: HELP_TEXT, image: 'help', buttons: [] })];
+    case 'cl': return [{ image: 'help', text: '<b>Очистить чат?</b>\nБот удалит из чата все сообщения, кроме меню, резервной копии и уведомлений о новых лидах, которые пришли после этого обновления. Более старые уведомления бот не отслеживал, они тоже удалятся, но сами лиды останутся в разделе «Новые лиды».\n\nСообщения старше 48 часов, которые написали вы, Telegram удалять боту не даёт.', buttons: [[{ text: 'Да, очистить', data: 'cly' }, { text: 'Отмена', data: 'se' }]] }];
+    case 'cly': {
+      if (!c.cleanChat) return [{ toast: 'Очистка недоступна' }];
+      await emit({ image: 'done', text: 'Чищу чат…', buttons: [] });
+      const n = await c.cleanChat(chatId, emit).catch((e) => e as Error);
+      if (n instanceof Error) return [{ image: 'done', text: `Не получилось очистить чат: ${esc(n.message)}`, buttons: [[MENU_BTN]] }];
+      return [{ toast: 'Готово' }, settingsScreen(c, `Чат очищен (просмотрено сообщений: ${n}).`)];
+    }
     case 'rs': c.restart(); return [{ image: 'done', text: 'Перезапускаюсь. Через 1-3 минуты это меню оживёт само, а если нет, отправьте боту любое сообщение.', buttons: [] }];
     default: return [{ toast: 'Неизвестное действие' }];
   }

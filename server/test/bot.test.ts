@@ -238,6 +238,32 @@ describe('поиск и лиды из меню', () => {
   });
 });
 
+describe('очистка чата', () => {
+  it('спрашивает подтверждение, потом чистит и возвращает в настройки', async () => {
+    const t = await paired(setupBot());
+    expect(dataOf(screen(await t.cb('se')))).toContain('cl');
+    const ask = screen(await t.cb('cl'));
+    expect(ask.text).toMatch(/Очистить чат/);
+    expect(dataOf(ask)).toEqual(['cly', 'se']);
+    let called = 0;
+    t.ctx.cleanChat = async () => { called++; return 42; };
+    const r = await t.cb('cly');
+    expect(called).toBe(1);
+    expect(t.progress[0]!.text).toMatch(/Чищу/);
+    expect(screen(r).text).toMatch(/Чат очищен \(просмотрено сообщений: 42\)/);
+  });
+  it('сбой очистки показывается в меню, а не роняет бота', async () => {
+    const t = await paired(setupBot());
+    t.ctx.cleanChat = async () => { throw new Error('нет прав'); };
+    expect(screen(await t.cb('cly')).text).toMatch(/Не получилось очистить чат: нет прав/);
+  });
+  it('чужой чат очистить не может', async () => {
+    const t = await paired(setupBot());
+    t.ctx.cleanChat = async () => { throw new Error('не должно вызываться'); };
+    expect(await t.cb('cly', STRANGER)).toEqual([]);
+  });
+});
+
 describe('тихие часы', () => {
   it('переход через полночь и часовой пояс Риги (UTC+2 зимой)', () => {
     expect(isQuietHours(new Date('2026-12-13T23:30:00Z'), '22:00', '08:00', 'Europe/Riga')).toBe(true);

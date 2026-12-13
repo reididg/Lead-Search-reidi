@@ -47,6 +47,8 @@ export interface BotCtx {
   /** Короткие сообщения для владельца (предупреждения, восстановление данных). Показываются в меню, а не отдельными сообщениями. */
   notices: string[];
   restart: () => void;
+  /** Удалить из чата всё, кроме меню, уведомлений о лидах и резервной копии. Возвращает, сколько сообщений просмотрено. */
+  cleanChat?: (chatId: number, emit: (r: Reply) => Promise<void>) => Promise<number>;
 }
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
