@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import http from 'node:http';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { Scheduler } from './scheduler.js';
@@ -12,12 +13,14 @@ import { isQuietHours } from './quiet.js';
 import { createTelegram } from './bot/telegram.js';
 import { leadButtons, leadText, viewFromLead } from './bot/format.js';
 import type { FetchFn } from './sources/types.js';
+import { createBackup, restoreFrom, stateHash } from './backup.js';
+import { downloadBackup, uploadBackup } from './bot/backup-telegram.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
 const db = openDb(config.dbPath);
 const settings = () => getSettings(db);
-const secrets = new SecretStore(db, config.keyPath);
+const secrets = new SecretStore(db, config.keyPath, config.ENCRYPTION_KEY);
 const budget = new BudgetGuard(db, settings);
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 const fetchFn = fetch as unknown as FetchFn;
@@ -84,12 +87,55 @@ scheduler.register({
     }
   },
 });
+// --- Резервная копия в Telegram (для серверов с временной памятью) ---
+let lastHash = '';
+let lastBackupMsg: number | undefined;
+let pinWarned = false;
+
+async function doBackup(): Promise<void> {
+  const owner = settings().telegram.ownerId;
+  if (owner === null) return;
+  const h = stateHash(db);
+  if (h === lastHash) return;
+  const r = await uploadBackup(tg.bot.api, owner, await createBackup(db), lastBackupMsg);
+  lastBackupMsg = r.messageId;
+  lastHash = h;
+  if (!r.pinned && !pinWarned) {
+    pinWarned = true;
+    await tg.send(owner, { text: '⚠ Не удалось закрепить резервную копию. Закрепите вручную сообщение с файлом leadhunter-backup.db, иначе после перезапуска данные не восстановятся.' });
+  }
+}
+
+async function restoreOnStart(): Promise<void> {
+  if (settings().telegram.ownerId !== null || !config.OWNER_CHAT_ID) return;
+  try {
+    const r = await downloadBackup(tg.bot.api, config.TELEGRAM_BOT_TOKEN, config.OWNER_CHAT_ID, config.TELEGRAM_API_ROOT);
+    if (!r) { log('Резервной копии в чате нет, начинаю с чистой базы'); return; }
+    const counts = restoreFrom(db, r.buf);
+    syncTargets(db, settings().selection);
+    lastBackupMsg = r.messageId;
+    lastHash = stateHash(db);
+    log(`Данные восстановлены из копии: ${JSON.stringify(counts)}`);
+    await tg.send(config.OWNER_CHAT_ID, { text: `Я перезапускался. Данные восстановлены из резервной копии: лидов ${counts.leads ?? 0}, целей поиска ${counts.search_targets ?? 0}.`, silent: true });
+  } catch (e) {
+    log(`Не удалось восстановить данные: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+await restoreOnStart();
+
+scheduler.register({ name: 'backup', intervalSeconds: 300, run: () => doBackup() });
 scheduler.start();
+
+// Лёгкий HTTP-ответ для внешнего пинга: он не даёт бесплатному серверу заснуть.
+const web = config.PORT ? http.createServer((_req, res) => { res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok'); }).listen(config.PORT, '0.0.0.0') : null;
 
 const shutdown = async (sig: string) => {
   log(`${sig}: остановка`);
   await tg.bot.stop();
   await scheduler.stop();
+  // Последняя копия перед остановкой (с таймаутом, чтобы не зависнуть).
+  await Promise.race([doBackup().catch((e) => log(`Копия при остановке не удалась: ${e instanceof Error ? e.message : e}`)), new Promise((r) => setTimeout(r, 10_000))]);
+  web?.close();
   db.close();
   process.exit(0);
 };

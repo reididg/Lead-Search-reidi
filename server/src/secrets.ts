@@ -10,8 +10,9 @@ export type SecretName = (typeof SECRET_NAMES)[number];
 export class SecretStore {
   private key: Buffer;
 
-  constructor(private db: Db, keyPath: string) {
-    this.key = loadOrCreateKey(keyPath);
+  constructor(private db: Db, keyPath: string, envKey?: string) {
+    this.key = envKey ? Buffer.from(envKey, 'base64') : loadOrCreateKey(keyPath);
+    if (this.key.length !== 32) throw new Error('Ключ шифрования должен быть 32 байта');
   }
 
   set(name: SecretName, value: string): void {
