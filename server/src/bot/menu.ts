@@ -199,7 +199,7 @@ const QUIET = [['22:00', '08:00'], ['23:00', '07:00'], ['21:00', '09:00'], ['00:
 const THRESH = [50, 60, 70, 80, 90];
 const DAILY = [10, 30, 50, 100];
 const BUDGET = [5, 10, 15, 20];
-const LANGS = ['lv', 'ru', 'en'] as const;
+const LANGS = ['auto', 'lv', 'ru', 'en'] as const;
 const onOff = (b: boolean) => (b ? 'вкл' : 'выкл');
 const next = <T,>(list: readonly T[], cur: T) => list[(list.indexOf(cur) + 1) % list.length]!;
 
@@ -212,7 +212,7 @@ function settingsScreen(c: BotCtx, notice?: string): Reply {
     buttons: [
       [{ text: `OpenStreetMap: ${onOff(s.search.osmEnabled)}`, data: 'se:osm' }, { text: `Google Places: ${onOff(s.search.googleEnabled)}`, data: 'se:google' }],
       [{ text: `Платные запросы Google: ${onOff(s.search.googleAllowPaid)}`, data: 'se:paid' }],
-      [{ text: `Язык писем: ${s.defaultLanguage.toUpperCase()}`, data: 'se:lang' }, { text: `Порог оценки: ${s.notify.leadScoreThreshold}`, data: 'se:th' }],
+      [{ text: `Язык писем: ${s.messageLanguage === 'auto' ? 'авто' : s.messageLanguage.toUpperCase()}`, data: 'se:lang' }, { text: `Порог оценки: ${s.notify.leadScoreThreshold}`, data: 'se:th' }],
       [{ text: `Тихие часы: ${quiet}`, data: 'se:quiet' }],
       [{ text: `Google в день: ${s.search.googleDailyRequests}`, data: 'se:daily' }, { text: `Бюджет: ${s.budget.monthlyEurCap} €`, data: 'se:budget' }],
       [{ text: `Объявления: ${onOff(s.notify.adsEnabled)}`, data: 'se:ads' }, { text: 'Ссылка на портфолио', data: 'se:portfolio' }],
@@ -431,7 +431,7 @@ function settings(c: BotCtx, chatId: number, key?: string): Reply[] {
     case 'osm': c.update({ search: { osmEnabled: !s.search.osmEnabled } }); break;
     case 'google': c.update({ search: { googleEnabled: !s.search.googleEnabled } }); break;
     case 'paid': c.update({ search: { googleAllowPaid: !s.search.googleAllowPaid } }); break;
-    case 'lang': c.update({ defaultLanguage: next(LANGS, s.defaultLanguage) }); break;
+    case 'lang': c.update({ messageLanguage: next(LANGS, s.messageLanguage) }); break;
     case 'th': c.update({ notify: { leadScoreThreshold: next(THRESH, THRESH.includes(s.notify.leadScoreThreshold) ? s.notify.leadScoreThreshold : 70) } }); break;
     case 'daily': c.update({ search: { googleDailyRequests: next(DAILY, DAILY.includes(s.search.googleDailyRequests) ? s.search.googleDailyRequests : 30) } }); break;
     case 'budget': c.update({ budget: { monthlyEurCap: next(BUDGET, BUDGET.includes(s.budget.monthlyEurCap) ? s.budget.monthlyEurCap : 15) } }); break;

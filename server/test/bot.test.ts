@@ -151,8 +151,10 @@ describe('города, категории, настройки', () => {
     const t = await paired(setupBot());
     await t.cb('se:osm'); expect(t.settings().search.osmEnabled).toBe(false);
     await t.cb('se:osm'); expect(t.settings().search.osmEnabled).toBe(true);
-    await t.cb('se:lang'); expect(t.settings().defaultLanguage).toBe('ru');
-    await t.cb('se:lang'); await t.cb('se:lang'); expect(t.settings().defaultLanguage).toBe('lv');
+    expect(t.settings().messageLanguage).toBe('auto');
+    await t.cb('se:lang'); expect(t.settings().messageLanguage).toBe('lv');
+    await t.cb('se:lang'); expect(t.settings().messageLanguage).toBe('ru');
+    await t.cb('se:lang'); await t.cb('se:lang'); expect(t.settings().messageLanguage).toBe('auto');
     await t.cb('se:th'); expect(t.settings().notify.leadScoreThreshold).toBe(80);
     await t.cb('se:quiet'); expect(t.settings().notify).toMatchObject({ quietFrom: '23:00', quietTo: '07:00', leadScoreThreshold: 80 });
     await t.cb('se:daily'); expect(t.settings().search.googleDailyRequests).toBe(50);

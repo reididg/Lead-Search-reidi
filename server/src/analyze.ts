@@ -2,6 +2,7 @@ import type { Db } from './db.js';
 import { EMAIL_RE, type Lead } from './leads.js';
 import { normalizeUrl } from './classify.js';
 import { waFromPage, type WaContact } from './contact.js';
+import { detectLang, htmlLangOf } from './lang.js';
 
 /** Минимальный интерфейс загрузки страницы. В проде это обёртка над fetch с ограничением размера. */
 export type PageFetchFn = (url: string, opts: { timeoutMs: number }) => Promise<{ status: number; finalUrl: string; html: string; ms: number }>;
@@ -15,7 +16,7 @@ export interface Analysis {
   facts: {
     finalUrl?: string; httpStatus?: number; https?: boolean; responseMs?: number; htmlBytes?: number;
     title?: boolean; description?: boolean; viewport?: boolean; copyrightYear?: number | null;
-    oldTech?: string[]; tables?: number; textLength?: number; generator?: string | null; error?: string;
+    oldTech?: string[]; lang?: 'lv' | 'ru' | 'en' | null; tables?: number; textLength?: number; generator?: string | null; error?: string;
   };
   emails: string[];
   wa: WaContact | null;
@@ -81,6 +82,7 @@ export function analyzeHtml(html: string, finalUrl: string, ms: number, status: 
     generator: /<meta[^>]+name=["']generator["'][^>]*content=["']([^"']{1,60})/i.exec(head)?.[1] ?? null,
   };
   const years = [...text.matchAll(/(?:©|&copy;|copyright)\s*(?:\(c\)\s*)?(?:[\d]{4}\s*[-–]\s*)?((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
+  facts.lang = detectLang(text, htmlLangOf(head));
   facts.copyrightYear = years.length ? Math.max(...years) : null;
   const old: string[] = [];
   if (has(/<frameset|<frame\s/i)) old.push('frameset');

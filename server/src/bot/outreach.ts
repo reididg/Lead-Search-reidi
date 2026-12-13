@@ -7,11 +7,21 @@ import { getAnalysis } from '../analyze.js';
 import { analyzeLead, ensureLegal, type PipelineDeps } from '../pipeline.js';
 import { generateLetter, generateWaMessage, hasBadDash, latestLetter, markDraft, type Lang, type Letter } from '../letters.js';
 import { formatPhone, waLink, waUrl } from '../contact.js';
+import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
 
 const LANGS: Lang[] = ['lv', 'ru', 'en'];
+/** Язык сообщения: явный выбор кнопкой, иначе настройка, а в режиме «авто» выбор по сайту и названию компании. */
+export function resolveLang(c: BotCtx, lead: Lead, langArg?: string): { lang: Lang; notice?: string } {
+  if (langArg && LANGS.includes(langArg as Lang)) return { lang: langArg as Lang };
+  const s = c.settings();
+  if (s.messageLanguage !== 'auto') return { lang: s.messageLanguage };
+  const ch = pickLang(lead, getAnalysis(c.db, lead.id)?.facts.lang, s.defaultLanguage);
+  return { lang: ch.lang, notice: `Язык выбран автоматически: ${ch.reason}. Другой язык: кнопки LV, RU, EN.` };
+}
+
 export const pipe = (c: BotCtx): PipelineDeps => ({ db: c.db, pageFetch: c.pageFetch, fetch: c.fetch, settings: c.settings });
 
 const back = (id: number): Btn[] => [{ text: '‹ К лиду', data: `ld:${id}:a` }, MENU_BTN];
@@ -80,7 +90,6 @@ export async function makeLetter(c: BotCtx, id: number, langArg?: string): Promi
   if (lead.status === 'declined') return fail(id, `№${id}: компания отказалась, больше ей ничего не предлагаем.`);
   const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
   if (!apiKey) return fail(id, 'Для писем нужен ключ Gemini: меню «Ключи», пункт «Gemini».');
-  const lang = (langArg && LANGS.includes(langArg as Lang) ? langArg : c.settings().defaultLanguage) as Lang;
 
   if (lead.web_state === 'site' && !getAnalysis(c.db, id)) {
     const out = await analyzeLead(pipe(c), lead).catch(() => null);
@@ -91,12 +100,13 @@ export async function makeLetter(c: BotCtx, id: number, langArg?: string): Promi
   }
   const named = await withName(c, lead);
   if (typeof named === 'string') return fail(id, named);
+  const { lang, notice } = resolveLang(c, named, langArg);
   try {
     const letter = await generateLetter(
       { db: c.db, fetch: c.fetch, apiKey, settings: c.settings, saveModel: (m) => { c.update({ geminiModel: m }); } },
       named, getAnalysis(c.db, id), lang,
     );
-    return letterPreview(c, named, letter);
+    return letterPreview(c, named, letter, notice);
   } catch (e) {
     return fail(id, `Не получилось составить письмо: ${esc(e instanceof LlmError || e instanceof Error ? e.message : 'ошибка')}`);
   }
@@ -185,7 +195,6 @@ export async function makeWa(c: BotCtx, id: number, langArg?: string): Promise<R
   if (!lead.whatsapp) return fail(id, 'Номера для WhatsApp у этого лида нет.');
   const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
   if (!apiKey) return fail(id, 'Для сообщений нужен ключ Gemini: меню «Ключи», пункт «Gemini».');
-  const lang = (langArg && LANGS.includes(langArg as Lang) ? langArg : c.settings().defaultLanguage) as Lang;
 
   if (lead.web_state === 'site' && !getAnalysis(c.db, id)) {
     const out = await analyzeLead(pipe(c), lead).catch(() => null);
@@ -197,12 +206,13 @@ export async function makeWa(c: BotCtx, id: number, langArg?: string): Promise<R
   if (lead.legal_state === 'not_entity') return fail(id, 'Это не юрлицо: по закону писать без согласия нельзя, сообщение не создаю.');
   const named = await withName(c, lead);
   if (typeof named === 'string') return fail(id, named);
+  const { lang, notice } = resolveLang(c, named, langArg);
   try {
     const m = await generateWaMessage(
       { db: c.db, fetch: c.fetch, apiKey, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); } },
       named, getAnalysis(c.db, id), lang,
     );
-    return waPreview(c, named, m);
+    return waPreview(c, named, m, notice);
   } catch (e) {
     return fail(id, `Не получилось составить сообщение: ${esc(e instanceof LlmError || e instanceof Error ? e.message : 'ошибка')}`);
   }
