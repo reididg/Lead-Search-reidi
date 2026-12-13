@@ -1,6 +1,6 @@
 #!/bin/bash
-# LeadHunter: автоустановка на чистый сервер Ubuntu (Oracle Always Free и подобные).
-# Вставьте этот текст в поле «cloud-init script» при создании сервера.
+# LeadHunter: автоустановка на чистый сервер Ubuntu (Oracle, Google Cloud и подобные).
+# Oracle: вставьте в поле «cloud-init script». Google Cloud: в поле «Startup script» (Automation).
 # ПЕРЕД ВСТАВКОЙ замените ДВА значения ниже (оставьте одинарные кавычки).
 
 TELEGRAM_BOT_TOKEN='ВСТАВЬТЕ_ТОКЕН_ОТ_BOTFATHER'
@@ -9,6 +9,9 @@ PAIRING_CODE='ПРИДУМАЙТЕ_КОД_8_ЛАТИНСКИХ_БУКВ_ИЛИ_�
 # ---- дальше менять ничего не нужно ----
 REPO='https://github.com/reididg/Lead-Search-reidi.git'
 BRANCH='claude/dreamy-mccarthy-c6f1mk'
+
+# Установка выполняется один раз. Некоторые облака запускают скрипт при каждой перезагрузке.
+[ -f /var/lib/leadhunter-setup-done ] && exit 0
 
 exec > /var/log/leadhunter-setup.log 2>&1
 set -euxo pipefail
@@ -68,4 +71,5 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable --now leadhunter
+touch /var/lib/leadhunter-setup-done
 echo "Установка завершена"
