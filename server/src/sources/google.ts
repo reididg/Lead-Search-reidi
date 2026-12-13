@@ -7,9 +7,9 @@ const URL_TEXT_SEARCH = 'https://places.googleapis.com/v1/places:searchText';
  * Маска полей определяет тариф. websiteUri относится к Enterprise (35 USD за 1000, 1000 в месяц бесплатно).
  * nextPageToken нужен только для постраничной выдачи.
  */
-export const TEXT_SEARCH_FIELD_MASK = 'places.id,places.displayName,places.websiteUri,places.businessStatus,nextPageToken';
+export const TEXT_SEARCH_FIELD_MASK = 'places.id,places.displayName,places.websiteUri,places.nationalPhoneNumber,places.businessStatus,nextPageToken';
 
-interface GPlace { id: string; displayName?: { text?: string }; websiteUri?: string; businessStatus?: string }
+interface GPlace { id: string; displayName?: { text?: string }; websiteUri?: string; nationalPhoneNumber?: string; businessStatus?: string }
 
 export function parseTextSearch(json: unknown, city: string, category: string): { candidates: Candidate[]; nextPageToken?: string } {
   const j = json as { places?: GPlace[]; nextPageToken?: string };
@@ -17,7 +17,7 @@ export function parseTextSearch(json: unknown, city: string, category: string): 
   for (const p of j.places ?? []) {
     if (!p.id || !p.displayName?.text) continue;
     if (p.businessStatus === 'CLOSED_PERMANENTLY' || p.businessStatus === 'CLOSED_TEMPORARILY') continue;
-    out.push({ source: 'google', ref: p.id, city, category, name: p.displayName.text, website: p.websiteUri });
+    out.push({ source: 'google', ref: p.id, city, category, name: p.displayName.text, website: p.websiteUri, phone: p.nationalPhoneNumber });
   }
   return { candidates: out, nextPageToken: j.nextPageToken };
 }

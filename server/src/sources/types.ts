@@ -7,6 +7,7 @@ export interface Candidate {
   website?: string;
   phone?: string;
   email?: string;
+  whatsapp?: string;
   address?: string;
 }
 

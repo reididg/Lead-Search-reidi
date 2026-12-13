@@ -206,9 +206,9 @@ describe('поисковый прогон', () => {
     return { ...h, fetch, deps, notified };
   };
   const osm = { elements: [
-    { type: 'node', id: 1, tags: { name: 'Bez Sajta' } },
-    { type: 'node', id: 2, tags: { name: 'Tikai FB', website: 'https://facebook.com/x' } },
-    { type: 'node', id: 3, tags: { name: 'Ar Sajtu', website: 'https://arsaitu.lv' } },
+    { type: 'node', id: 1, tags: { name: 'Bez Sajta', phone: '+371 22222222' } },
+    { type: 'node', id: 2, tags: { name: 'Tikai FB', website: 'https://facebook.com/x', email: 'fb@tikai.lv' } },
+    { type: 'node', id: 3, tags: { name: 'Ar Sajtu', website: 'https://arsaitu.lv', phone: '+371 29999999' } },
   ] };
 
   it('уведомляет только о лидах без сайта и с соцсетью', async () => {
@@ -231,8 +231,8 @@ describe('поисковый прогон', () => {
   });
   it('Google: страница тратит бюджет, дубль OSM склеивается, имя не хранится', async () => {
     const t = setup(osm, { places: [
-      { id: 'g1', displayName: { text: 'Bez Sajta' } },
-      { id: 'g2', displayName: { text: 'Jauns Google' }, websiteUri: 'https://instagram.com/jauns' },
+      { id: 'g1', displayName: { text: 'Bez Sajta' }, nationalPhoneNumber: '27777777' },
+      { id: 'g2', displayName: { text: 'Jauns Google' }, websiteUri: 'https://instagram.com/jauns', nationalPhoneNumber: '26666666' },
     ] });
     const rep = await runSearch(t.deps);
     expect(rep.merged).toBe(1);

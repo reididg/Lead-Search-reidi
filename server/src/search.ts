@@ -1,7 +1,7 @@
 import type { Db } from './db.js';
 import type { AppSettings } from './settings.js';
 import { BudgetExceeded, type BudgetGuard } from './budget.js';
-import { ingest, markNotified, getLead, type Lead } from './leads.js';
+import { ingest, isContactable, markNotified, getLead, type Lead } from './leads.js';
 import { searchOsm } from './sources/osm.js';
 import { searchGooglePage } from './sources/google.js';
 import { type Candidate, type FetchFn, SourceError } from './sources/types.js';
@@ -20,7 +20,7 @@ export interface SearchDeps {
   osmEndpoints?: string[];
 }
 
-export interface SearchReport { scans: number; created: number; merged: number; duplicates: number; warnings: string[] }
+export interface SearchReport { scans: number; created: number; merged: number; duplicates: number; warnings: string[]; noContact?: number }
 
 const DAY = 86_400_000;
 
@@ -51,16 +51,14 @@ async function handleCandidates(deps: SearchDeps, list: Candidate[], rep: Search
     const r = ingest(deps.db, c, deps.now?.());
     if (r.action === 'merged') rep.merged++;
     else if (r.action === 'duplicate') rep.duplicates++;
-    else {
-      rep.created++;
-      // Показываем только настоящие лиды (нет сайта / соцсеть). Сайты ждут анализа.
-      if (r.webState !== 'site') {
-        const lead = getLead(deps.db, r.id);
-        if (lead) {
-          await deps.notify(lead, { name: c.name, source: c.source });
-          markNotified(deps.db, r.id, deps.now?.());
-        }
-      }
+    else rep.created++;
+    const lead = getLead(deps.db, r.id);
+    if (!lead) continue;
+    if (!isContactable(lead)) { if (r.action === 'created') rep.noContact = (rep.noContact ?? 0) + 1; continue; }
+    // Показываем только настоящие лиды (нет сайта / соцсеть) с контактом. Сайты ждут анализа. Дубль тоже показываем, если контакт появился позже.
+    if (lead.web_state !== 'site' && lead.status === 'new' && !lead.notified_at) {
+      await deps.notify(lead, { name: c.name, source: c.source });
+      markNotified(deps.db, r.id, deps.now?.());
     }
   }
 }

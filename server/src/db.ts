@@ -114,6 +114,17 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX idx_letters_lead ON letters(lead_id);
     `,
   },
+  {
+    id: 4,
+    name: 'contacts',
+    sql: `
+      -- Лид нужен, только если есть куда написать: почта или номер для WhatsApp.
+      -- wa_basis: link (владелец сам указал WhatsApp) или mobile (латвийский мобильный, WhatsApp вероятен, не проверен).
+      -- Для строк из Google номер не хранится, остаётся только признак wa_basis.
+      ALTER TABLE leads ADD COLUMN whatsapp TEXT;
+      ALTER TABLE leads ADD COLUMN wa_basis TEXT CHECK (wa_basis IN ('link','mobile'));
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {

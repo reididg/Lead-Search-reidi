@@ -169,7 +169,7 @@ describe('города, категории, настройки', () => {
 });
 
 describe('поиск и лиды из бота', () => {
-  const osm = { elements: [{ type: 'node', id: 1, tags: { name: 'Bez Sajta' } }, { type: 'node', id: 2, tags: { name: 'FB Only', website: 'https://facebook.com/x' } }] };
+  const osm = { elements: [{ type: 'node', id: 1, tags: { name: 'Bez Sajta', phone: '+371 22222222' } }, { type: 'node', id: 2, tags: { name: 'FB Only', website: 'https://facebook.com/x', email: 'fb@only.lv' } }] };
   it('/search без города подсказывает, что делать', async () => {
     const t = await paired(setup());
     expect(text(await t.say('/search'))).toMatch(/добавьте город/);
@@ -181,13 +181,15 @@ describe('поиск и лиды из бота', () => {
     expect(text(r)).toMatch(/новых: 2/);
     expect(t.sent.map((s) => s.r.text)).toContain('Ищу. Это может занять несколько минут.');
     t.sent.length = 0;
-    await t.say('/leads');
-    expect(t.sent).toHaveLength(2);
-    expect(t.sent[0]!.r.text).toMatch(/OpenStreetMap/);
-    expect(t.sent[0]!.r.buttons!.flat().map((b) => b.data)).toEqual([expect.stringMatching(/^lead:letter:\d+$/), expect.stringMatching(/^lead:snooze:\d+$/), expect.stringMatching(/^lead:dismiss:\d+$/)]);
+    const shown = await t.say('/leads');
+    expect(shown).toHaveLength(1); // одна карточка, а не все сразу
+    expect(shown[0]!.text).toMatch(/OpenStreetMap/);
+    expect(shown[0]!.text).toMatch(/Лид 1 из 2/);
+    expect(shown[0]!.buttons!.flat().map((b) => b.data).filter(Boolean)).toEqual([expect.stringMatching(/^nav:n:newer:\d+$/), expect.stringMatching(/^nav:n:older:\d+$/), expect.stringMatching(/^lead:letter:\d+$/), expect.stringMatching(/^lead:snooze:\d+:n$/), expect.stringMatching(/^lead:dismiss:\d+:n$/)]);
     const id = listLeads(t.db)[0]!.id;
     const d = await handleCallback(t.ctx, OWNER, `lead:dismiss:${id}`);
     expect(d[0]).toMatchObject({ toast: 'Отклонено', clearButtons: true });
+    expect(listLeads(t.db, { status: 'new' })).toHaveLength(1);
     expect(listLeads(t.db, { status: 'new' })).toHaveLength(1);
     expect(text(await t.say('/status'))).toMatch(/отклонено 1/);
   });
@@ -200,18 +202,18 @@ describe('поиск и лиды из бота', () => {
   it('/leads для места из Google подгружает название живым запросом и не сохраняет его', async () => {
     const t = await paired(setup((url) => (url.includes('places.googleapis.com/v1/places/') ? jsonResponse({ displayName: { text: 'Live Name' }, nationalPhoneNumber: '+371 2', formattedAddress: 'Adr 1' }) : jsonResponse({ elements: [] }))));
     t.secrets.set('google_places_key', GEM);
-    t.db.prepare(`INSERT INTO leads (google_place_id, city, category, web_state, fp_name, created_at, updated_at) VALUES ('ChIJ1','Rīga','cafe','none','x','2026-12-13','2026-12-13')`).run();
-    await t.say('/leads');
-    expect(t.sent[0]!.r.text).toContain('Live Name');
-    expect(t.sent[0]!.r.text).toContain('Google Maps');
+    t.db.prepare(`INSERT INTO leads (google_place_id, city, category, web_state, wa_basis, fp_name, created_at, updated_at) VALUES ('ChIJ1','Rīga','cafe','none','mobile','x','2026-12-13','2026-12-13')`).run();
+    const r = await t.say('/leads');
+    expect(r[0]!.text).toContain('Live Name');
+    expect(r[0]!.text).toContain('Google Maps');
     expect(JSON.stringify(t.db.prepare('SELECT * FROM leads').all())).not.toContain('Live Name');
     expect(t.budget.unitsThisMonth('places_details_enterprise')).toBe(1);
   });
   it('/leads без ключа Google не падает', async () => {
     const t = await paired(setup());
-    t.db.prepare(`INSERT INTO leads (google_place_id, city, category, web_state, fp_name, created_at, updated_at) VALUES ('ChIJ1','Rīga','cafe','none','x','2026-12-13','2026-12-13')`).run();
-    await t.say('/leads');
-    expect(t.sent[0]!.r.text).toMatch(/нужен ключ Google Places/);
+    t.db.prepare(`INSERT INTO leads (google_place_id, city, category, web_state, wa_basis, fp_name, created_at, updated_at) VALUES ('ChIJ1','Rīga','cafe','none','mobile','x','2026-12-13','2026-12-13')`).run();
+    const r = await t.say('/leads');
+    expect(r[0]!.text).toMatch(/нужен ключ Google Places/);
   });
   it('/delete стирает лид', async () => {
     const t = await paired(setup(() => jsonResponse(osm)));
@@ -222,10 +224,10 @@ describe('поиск и лиды из бота', () => {
     expect(text(await t.say('/delete 99999'))).toMatch(/нет/);
   });
   it('названия из OSM экранируются в HTML', async () => {
-    const t = await paired(setup(() => jsonResponse({ elements: [{ type: 'node', id: 7, tags: { name: '<b>Evil</b> & Co' } }] })));
+    const t = await paired(setup(() => jsonResponse({ elements: [{ type: 'node', id: 7, tags: { name: '<b>Evil</b> & Co', phone: '+371 22222222' } }] })));
     await t.say('/city добавить Rīga'); await t.say('/search'); t.sent.length = 0;
-    await t.say('/leads');
-    expect(t.sent[0]!.r.text).toContain('&lt;b&gt;Evil&lt;/b&gt; &amp; Co');
+    const r = await t.say('/leads');
+    expect(r[0]!.text).toContain('&lt;b&gt;Evil&lt;/b&gt; &amp; Co');
   });
 });
 

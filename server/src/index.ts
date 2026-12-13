@@ -19,7 +19,7 @@ import { pageFetch } from './pagefetch.js';
 import { realImap } from './mail.js';
 import { analyzeBatch } from './pipeline.js';
 import { getAnalysis } from './analyze.js';
-import { markNotified } from './leads.js';
+import { ensureContacts, isContactable, markNotified } from './leads.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
@@ -33,6 +33,7 @@ const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 const fetchFn = fetch as unknown as FetchFn;
 
 syncTargets(db, settings().selection);
+ensureContacts(db);
 
 // Код привязки живёт только в памяти и пишется в журнал. Он нужен, пока бот ни к кому не привязан.
 const pairingCode = (config.PAIRING_CODE ?? randomBytes(4).toString('hex')).toUpperCase();
@@ -57,7 +58,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
       const n = settings().notify;
       const silent = isQuietHours(new Date(), n.quietFrom, n.quietTo, config.TZ);
       const view = viewFromLead(lead, live.source === 'google' ? { name: live.name } : undefined);
-      await send(owner, { text: leadText(lead, view), buttons: leadButtons(lead.id), silent });
+      await send(owner, { text: leadText(lead, view), buttons: leadButtons(lead), silent });
     },
     warn: async (text: string) => {
       const owner = settings().telegram.ownerId;
@@ -100,9 +101,9 @@ scheduler.register({
   run: async () => {
     const n = await analyzeBatch({ db, pageFetch, fetch: fetchFn, settings }, 5, async ({ lead, analysis }) => {
       const owner = settings().telegram.ownerId, nt = settings().notify;
-      if (owner === null || lead.notified_at || lead.status !== 'new' || analysis.score < nt.leadScoreThreshold) return;
+      if (owner === null || lead.notified_at || lead.status !== 'new' || analysis.score < nt.leadScoreThreshold || !isContactable(lead)) return;
       const silent = isQuietHours(new Date(), nt.quietFrom, nt.quietTo, config.TZ);
-      await tg.send(owner, { text: leadText(lead, viewFromLead(lead), getAnalysis(db, lead.id)), buttons: leadButtons(lead.id), silent });
+      await tg.send(owner, { text: leadText(lead, viewFromLead(lead), getAnalysis(db, lead.id)), buttons: leadButtons(lead), silent });
       markNotified(db, lead.id);
     });
     if (n) log(`Проверено сайтов: ${n}`);
@@ -140,6 +141,7 @@ async function restoreOnStart(): Promise<void> {
     else {
       const counts = restoreFrom(db, r.buf);
       syncTargets(db, settings().selection);
+      ensureContacts(db);
       lastBackupMsg = r.messageId;
       lastHash = stateHash(db);
       restored = true;

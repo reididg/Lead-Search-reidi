@@ -9,7 +9,7 @@ export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) =
   const toKeyboard = (r: Reply) => {
     if (!r.buttons) return undefined;
     const kb = new InlineKeyboard();
-    r.buttons.forEach((row, i) => { row.forEach((b) => kb.text(b.text, b.data)); if (i < r.buttons!.length - 1) kb.row(); });
+    r.buttons.forEach((row, i) => { row.forEach((b) => (b.url ? kb.url(b.text, b.url) : kb.text(b.text, b.data ?? 'noop'))); if (i < r.buttons!.length - 1) kb.row(); });
     return kb;
   };
 

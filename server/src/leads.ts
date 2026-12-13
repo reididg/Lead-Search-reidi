@@ -1,6 +1,7 @@
 import type { Db } from './db.js';
 import type { Candidate } from './sources/types.js';
 import { classifyWebsite, fingerprint, normalizeName, type WebState } from './classify.js';
+import { deriveWa, type WaBasis } from './contact.js';
 
 export type LeadStatus = 'new' | 'snoozed' | 'dismissed' | 'draft' | 'sent' | 'replied' | 'declined';
 
@@ -9,7 +10,12 @@ export interface Lead {
   name: string | null; website: string | null; phone: string | null; address: string | null;
   web_state: WebState; status: LeadStatus; notified_at: string | null; created_at: string;
   email: string | null; legal_state: LegalState; legal_name: string | null; regcode: string | null;
+  whatsapp: string | null; wa_basis: WaBasis | null;
 }
+
+/** Есть ли куда написать: почта или номер для WhatsApp. Лиды без контакта не показываются. */
+export const isContactable = (l: Pick<Lead, 'email' | 'wa_basis'>) => !!l.email || !!l.wa_basis;
+const CONTACTABLE_SQL = '(email IS NOT NULL OR wa_basis IS NOT NULL)';
 export type LegalState = 'unknown' | 'entity' | 'not_entity' | 'confirmed';
 export const EMAIL_RE = /^[^\s@<>"',;]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
@@ -25,8 +31,9 @@ export type IngestResult =
  */
 export function ingest(db: Db, c: Candidate, now = new Date()): IngestResult {
   const col = c.source === 'osm' ? 'osm_ref' : 'google_place_id';
+  const wa = deriveWa({ whatsapp: c.whatsapp, website: c.website, phone: c.phone });
   const same = db.prepare(`SELECT id FROM leads WHERE ${col} = ?`).get(c.ref) as { id: number } | undefined;
-  if (same) return { action: 'duplicate', id: same.id };
+  if (same) { enrich(db, same.id, c, wa); return { action: 'duplicate', id: same.id }; }
 
   const web = classifyWebsite(c.website);
   const fpName = fingerprint(`${c.city.toLowerCase()}|${normalizeName(c.name)}`);
@@ -44,22 +51,50 @@ export function ingest(db: Db, c: Candidate, now = new Date()): IngestResult {
     const existing = c.source === 'osm' ? other.osm_ref : other.google_place_id;
     if (existing && existing !== c.ref) return { action: 'duplicate', id: other.id };
     db.prepare(`UPDATE leads SET ${col} = ?, updated_at = ? WHERE id = ?`).run(c.ref, now.toISOString(), other.id);
+    enrich(db, other.id, c, wa);
     return { action: 'merged', id: other.id };
   }
 
   const keep = c.source === 'osm';
   const r = db
     .prepare(
-      `INSERT INTO leads (osm_ref, google_place_id, city, category, name, website, phone, address, email, web_state, fp_name, fp_domain, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO leads (osm_ref, google_place_id, city, category, name, website, phone, address, email, whatsapp, wa_basis, web_state, fp_name, fp_domain, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       c.source === 'osm' ? c.ref : null, c.source === 'google' ? c.ref : null, c.city, c.category,
       keep ? c.name : null, keep ? web.url : null, keep ? (c.phone ?? null) : null, keep ? (c.address ?? null) : null,
       keep && c.email && EMAIL_RE.test(c.email) ? c.email.toLowerCase() : null,
+      // Для Google номер не храним, только признак «есть мобильный».
+      keep ? (wa?.number ?? null) : null, wa?.basis ?? null,
       web.state, fpName, fpDomain, now.toISOString(), now.toISOString(),
     );
   return { action: 'created', id: Number(r.lastInsertRowid), webState: web.state };
+}
+
+/** Дополняет уже известный лид новыми контактами (только пустые поля). Данные Google, кроме признака, не сохраняются. */
+function enrich(db: Db, id: number, c: Candidate, wa: ReturnType<typeof deriveWa>): void {
+  const cur = db.prepare('SELECT email, phone, whatsapp, wa_basis FROM leads WHERE id = ?').get(id) as Pick<Lead, 'email' | 'phone' | 'whatsapp' | 'wa_basis'> | undefined;
+  if (!cur) return;
+  const keep = c.source === 'osm';
+  const email = cur.email ?? (keep && c.email && EMAIL_RE.test(c.email) ? c.email.toLowerCase() : null);
+  const phone = cur.phone ?? (keep ? (c.phone ?? null) : null);
+  const better = wa && (cur.wa_basis === null || (cur.wa_basis === 'mobile' && wa.basis === 'link'));
+  const basis = better ? wa.basis : cur.wa_basis;
+  const number = better ? (keep ? wa.number : cur.whatsapp) : cur.whatsapp;
+  if (email === cur.email && phone === cur.phone && basis === cur.wa_basis && number === cur.whatsapp) return;
+  db.prepare('UPDATE leads SET email = ?, phone = ?, whatsapp = ?, wa_basis = ? WHERE id = ?').run(email, phone, number, basis, id);
+}
+
+/** Для лидов, найденных до появления проверки контактов: вычислить WhatsApp по сохранённым телефону и сайту. Безопасно вызывать повторно. */
+export function ensureContacts(db: Db): number {
+  const rows = db.prepare("SELECT id, phone, website FROM leads WHERE wa_basis IS NULL AND (phone IS NOT NULL OR website IS NOT NULL)").all() as { id: number; phone: string | null; website: string | null }[];
+  let n = 0;
+  for (const r of rows) {
+    const wa = deriveWa({ phone: r.phone ?? undefined, website: r.website ?? undefined });
+    if (wa) { db.prepare('UPDATE leads SET whatsapp = ?, wa_basis = ? WHERE id = ?').run(wa.number, wa.basis, r.id); n++; }
+  }
+  return n;
 }
 
 export function getLead(db: Db, id: number): Lead | undefined {
@@ -74,13 +109,49 @@ export function markNotified(db: Db, id: number, now = new Date()): void {
   db.prepare('UPDATE leads SET notified_at = ? WHERE id = ?').run(now.toISOString(), id);
 }
 
-/** Лиды, готовые к показу: нет сайта, соцсеть вместо сайта или сайт с оценкой анализа не ниже minScore. */
-export function listLeads(db: Db, opts: { status?: LeadStatus; limit?: number; unnotifiedOnly?: boolean; minScore?: number } = {}): Lead[] {
-  const where = ["(web_state IN ('none','social') OR (web_state = 'site' AND id IN (SELECT lead_id FROM lead_analysis WHERE score >= ?)))"];
+const SHOWABLE_SQL = "(web_state IN ('none','social') OR (web_state = 'site' AND id IN (SELECT lead_id FROM lead_analysis WHERE score >= ?)))";
+
+/**
+ * Лиды, готовые к показу: (нет сайта, соцсеть вместо сайта или сайт с оценкой не ниже minScore) И есть контакт
+ * (почта или номер для WhatsApp). Без контакта написать некуда, такие лиды остаются в базе, но не показываются.
+ */
+export function listLeads(db: Db, opts: { status?: LeadStatus; limit?: number; unnotifiedOnly?: boolean; minScore?: number; offset?: number } = {}): Lead[] {
+  const where = [SHOWABLE_SQL, CONTACTABLE_SQL];
   const args: unknown[] = [opts.minScore ?? 70];
   if (opts.status) { where.push('status = ?'); args.push(opts.status); }
   if (opts.unnotifiedOnly) where.push('notified_at IS NULL');
-  return db.prepare(`SELECT * FROM leads WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`).all(...args, opts.limit ?? 10) as Lead[];
+  return db.prepare(`SELECT * FROM leads WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, opts.limit ?? 10, opts.offset ?? 0) as Lead[];
+}
+
+/** Листание: scope 'new' показывает только новые, 'all' все найденные (с контактом). Порядок: от новых к старым. */
+export type Scope = 'new' | 'all';
+function scopeWhere(scope: Scope, minScore: number): { sql: string; args: unknown[] } {
+  const parts = [SHOWABLE_SQL, CONTACTABLE_SQL];
+  const args: unknown[] = [minScore];
+  if (scope === 'new') parts.push("status = 'new'");
+  return { sql: parts.join(' AND '), args };
+}
+export function browseCount(db: Db, scope: Scope, minScore: number): number {
+  const w = scopeWhere(scope, minScore);
+  return (db.prepare(`SELECT COUNT(*) n FROM leads WHERE ${w.sql}`).get(...w.args) as { n: number }).n;
+}
+/** Позиция лида (1 = самый новый) или null, если он не входит в выборку. */
+export function browsePosition(db: Db, scope: Scope, minScore: number, id: number): number | null {
+  const w = scopeWhere(scope, minScore);
+  const inSet = db.prepare(`SELECT 1 FROM leads WHERE id = ? AND ${w.sql}`).get(id, ...w.args);
+  if (!inSet) return null;
+  return (db.prepare(`SELECT COUNT(*) n FROM leads WHERE id > ? AND ${w.sql}`).get(id, ...w.args) as { n: number }).n + 1;
+}
+/** Соседний лид: dir 'newer' или 'older'. Если от текущего вперёд ничего нет, null. */
+export function browseNeighbor(db: Db, scope: Scope, minScore: number, id: number, dir: 'newer' | 'older'): Lead | null {
+  const w = scopeWhere(scope, minScore);
+  const cmp = dir === 'older' ? '<' : '>';
+  const ord = dir === 'older' ? 'DESC' : 'ASC';
+  return (db.prepare(`SELECT * FROM leads WHERE id ${cmp} ? AND ${w.sql} ORDER BY id ${ord} LIMIT 1`).get(id, ...w.args) as Lead | undefined) ?? null;
+}
+export function browseFirst(db: Db, scope: Scope, minScore: number): Lead | null {
+  const w = scopeWhere(scope, minScore);
+  return (db.prepare(`SELECT * FROM leads WHERE ${w.sql} ORDER BY id DESC LIMIT 1`).get(...w.args) as Lead | undefined) ?? null;
 }
 
 export function setEmail(db: Db, id: number, email: string | null): boolean {

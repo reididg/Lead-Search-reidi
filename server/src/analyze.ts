@@ -1,6 +1,7 @@
 import type { Db } from './db.js';
 import { EMAIL_RE, type Lead } from './leads.js';
 import { normalizeUrl } from './classify.js';
+import { waFromPage, type WaContact } from './contact.js';
 
 /** Минимальный интерфейс загрузки страницы. В проде это обёртка над fetch с ограничением размера. */
 export type PageFetchFn = (url: string, opts: { timeoutMs: number }) => Promise<{ status: number; finalUrl: string; html: string; ms: number }>;
@@ -17,6 +18,7 @@ export interface Analysis {
     oldTech?: string[]; tables?: number; textLength?: number; generator?: string | null; error?: string;
   };
   emails: string[];
+  wa: WaContact | null;
   regcodes: string[];
   legalForm: string | null;
 }
@@ -105,14 +107,14 @@ export function analyzeHtml(html: string, finalUrl: string, ms: number, status: 
   const score = Math.min(100, issues.reduce((s, i) => s + i.weight, 0));
   const emails = extractEmails(html);
   const regcodes = extractRegcodes(text);
-  return { fetchStatus: 'ok', score, issues, facts, emails, regcodes, legalForm: detectLegalForm(text) };
+  return { fetchStatus: 'ok', score, issues, facts, emails, wa: waFromPage(html), regcodes, legalForm: detectLegalForm(text) };
 }
 
 export function unreachable(error: string): Analysis {
   return {
     fetchStatus: 'unreachable', score: 80,
     issues: [{ code: 'unreachable', ru: `Сайт не открылся при проверке (${error})`, weight: 80 }],
-    facts: { error }, emails: [], regcodes: [], legalForm: null,
+    facts: { error }, emails: [], wa: null, regcodes: [], legalForm: null,
   };
 }
 
@@ -138,7 +140,7 @@ export async function analyzeSite(url: string, pageFetch: PageFetchFn, now = new
     try { first = await pageFetch(url, { timeoutMs: 20_000 }); } catch (e2) { return unreachable(friendly(e2 ?? e)); }
   }
   const a = analyzeHtml(first.html, first.finalUrl, first.ms, first.status, now);
-  if (a.emails.length === 0 || a.regcodes.length === 0) {
+  if (a.emails.length === 0 || a.regcodes.length === 0 || !a.wa) {
     const base = normalizeUrl(first.finalUrl);
     const link = base && [...first.html.matchAll(CONTACT_LINK)].map((m) => m[1]!).find((h) => { try { return new URL(h, base).host === base.host; } catch { return false; } });
     if (link && base) {
@@ -147,6 +149,7 @@ export async function analyzeSite(url: string, pageFetch: PageFetchFn, now = new
         const extra = analyzeHtml(second.html, second.finalUrl, second.ms, second.status, now);
         a.emails = [...new Set([...a.emails, ...extra.emails])].slice(0, 5);
         a.regcodes = [...new Set([...a.regcodes, ...extra.regcodes])].slice(0, 3);
+        if (!a.wa || (a.wa.basis === 'mobile' && extra.wa?.basis === 'link')) a.wa = extra.wa ?? a.wa;
         a.legalForm ??= extra.legalForm;
       } catch { /* контактная страница не обязательна */ }
     }

@@ -6,16 +6,16 @@ import { BudgetExceeded, type BudgetGuard } from '../budget.js';
 import { CATEGORIES, categoryByKey } from '../categories.js';
 import { FailLimiter } from '../limiter.js';
 import { cleanCity, syncTargets } from '../targets.js';
-import { deleteLead, leadStats, listLeads, setStatus, type Lead } from '../leads.js';
+import { browseCount, browseFirst, browseNeighbor, browsePosition, deleteLead, leadStats, setStatus, type Lead, type Scope } from '../leads.js';
 import { fetchGoogleDetails } from '../sources/google.js';
 import type { FetchFn } from '../sources/types.js';
 import type { SearchReport } from '../search.js';
-import { esc, leadButtons, leadText, viewFromLead } from './format.js';
+import { esc, leadButtons, leadText, navButtons, viewFromLead } from './format.js';
 import { getAnalysis, type PageFetchFn } from '../analyze.js';
 import type { ImapFactory } from '../mail.js';
 import { analyzeCmd, editCmd, emailCmd, legalCmd, makeDraft, makeLetter, statusCb } from './outreach.js';
 
-export interface Button { text: string; data: string }
+export interface Button { text: string; data?: string; url?: string }
 export interface Reply {
   text?: string;
   buttons?: Button[][];
@@ -63,7 +63,8 @@ export const HELP = [
   '/city добавить Rīga, /city удалить Rīga, /city: города',
   '/cats: выбрать категории',
   '/search: искать сейчас',
-  '/leads: новые лиды',
+  '/leads: новые лиды (листаются кнопками)',
+  '/all: все найденные лиды (листаются кнопками)',
   '/budget: расходы и лимиты',
   '/set: настройки (список: /set)',
   '/letter 12 [lv|ru|en]: составить письмо для лида',
@@ -97,7 +98,8 @@ export async function handleText(c: BotCtx, chatId: number, rawText: string): Pr
     case 'city': return city(c, arg);
     case 'cats': return [catsReply(c)];
     case 'search': return search(c, chatId);
-    case 'leads': return leads(c, chatId);
+    case 'leads': return browseStart(c, 'new');
+    case 'all': return browseStart(c, 'all');
     case 'budget': return [{ text: budgetText(c) }];
     case 'set': return set(c, arg);
     case 'delete': return del(c, arg);
@@ -140,6 +142,7 @@ function status(c: BotCtx): string {
     '',
     `<b>Поиск</b>: городов ${s.selection.cities.length}, категорий ${s.selection.categories.length}, целей ${targets}`,
     `Последний прогон: ${lastScan.t ?? 'ещё не было'}`,
+    `Показываются только лиды, у которых есть почта или WhatsApp: ${browseCount(c.db, 'all', s.notify.leadScoreThreshold)}`,
     `Лидов: новых ${st.byStatus.new ?? 0}, отложено ${st.byStatus.snoozed ?? 0}, отклонено ${st.byStatus.dismissed ?? 0}`,
     `Без сайта ${st.byState.none ?? 0}, соцсеть ${st.byState.social ?? 0}, сайт (ждут анализа) ${st.byState.site ?? 0}`,
     '',
@@ -219,6 +222,7 @@ async function search(c: BotCtx, chatId: number): Promise<Reply[]> {
     await c.send(chatId, { text: 'Ищу. Это может занять несколько минут.' });
     const r = await c.runSearch();
     const lines = [`Готово. Проверено целей: ${r.scans}, новых: ${r.created}, склеено дублей: ${r.merged + r.duplicates}.`];
+    if (r.noContact) lines.push(`Без почты и WhatsApp пропущено: ${r.noContact} (они не показываются).`);
     if (r.scans === 0 && !r.warnings.length) lines.push('Все цели уже проверялись недавно. Добавьте город или категорию.');
     for (const w of r.warnings.slice(0, 5)) lines.push(`⚠ ${esc(w)}`);
     return [{ text: lines.join('\n') }];
@@ -227,7 +231,7 @@ async function search(c: BotCtx, chatId: number): Promise<Reply[]> {
   }
 }
 
-async function showLead(c: BotCtx, l: Lead): Promise<Reply> {
+async function showLead(c: BotCtx, l: Lead, scope?: 'n' | 'a'): Promise<Reply> {
   let details;
   if (!l.name && l.google_place_id) {
     const key = c.secrets.get('google_places_key');
@@ -237,17 +241,47 @@ async function showLead(c: BotCtx, l: Lead): Promise<Reply> {
       details = await fetchGoogleDetails(l.google_place_id, { fetch: c.fetch, apiKey: key });
     } catch (e) {
       const why = e instanceof BudgetExceeded ? e.reason : e instanceof Error ? e.message : 'ошибка';
-      return { text: `№${l.id}: не удалось подгрузить данные Google (${esc(why)}).`, buttons: leadButtons(l.id) };
+      return { text: `№${l.id}: не удалось подгрузить данные Google (${esc(why)}).`, buttons: leadButtons(l, scope) };
     }
   }
-  return { text: leadText(l, viewFromLead(l, details), getAnalysis(c.db, l.id)), buttons: leadButtons(l.id) };
+  return { text: leadText(l, viewFromLead(l, details), getAnalysis(c.db, l.id)), buttons: leadButtons(l, scope) };
 }
 
-async function leads(c: BotCtx, chatId: number): Promise<Reply[]> {
-  const list = listLeads(c.db, { status: 'new', limit: 5, minScore: c.settings().notify.leadScoreThreshold });
-  if (!list.length) return [{ text: 'Новых лидов нет. Попробуйте /search.' }];
-  for (const l of list) await c.send(chatId, await showLead(c, l));
-  return [];
+const SC: Record<'n' | 'a', Scope> = { n: 'new', a: 'all' };
+const threshold = (c: BotCtx) => c.settings().notify.leadScoreThreshold;
+
+/** Карточка лида при листании: номер в списке и две кнопки перехода. */
+async function browseCard(c: BotCtx, l: Lead, sc: 'n' | 'a'): Promise<Reply> {
+  const card = await showLead(c, l, sc);
+  const th = threshold(c);
+  const total = browseCount(c.db, SC[sc], th);
+  const pos = browsePosition(c.db, SC[sc], th, l.id);
+  const where = pos ? `<b>Лид ${pos} из ${total}</b>` : `<b>Всего в списке: ${total}</b>`;
+  return { text: `${card.text}\n\n${where}`, buttons: [navButtons(sc, l.id), ...(card.buttons ?? [])] };
+}
+
+function emptyBrowse(c: BotCtx, scope: Scope): Reply {
+  return { text: scope === 'new' ? 'Новых лидов с контактами нет. Попробуйте /search или посмотрите все найденные: /all' : 'Пока нет ни одного лида, у которого есть почта или WhatsApp. Попробуйте /search.' };
+}
+
+async function browseStart(c: BotCtx, scope: Scope): Promise<Reply[]> {
+  const first = browseFirst(c.db, scope, threshold(c));
+  if (!first) return [emptyBrowse(c, scope)];
+  return [await browseCard(c, first, scope === 'new' ? 'n' : 'a')];
+}
+
+async function navigate(c: BotCtx, sc: 'n' | 'a', dir: 'newer' | 'older', id: number): Promise<Reply[]> {
+  const next = browseNeighbor(c.db, SC[sc], threshold(c), id, dir);
+  if (!next) return [{ toast: dir === 'older' ? 'Это самый старый лид' : 'Это самый новый лид' }];
+  return [{ ...(await browseCard(c, next, sc)), edit: true }];
+}
+
+/** После «Отложить» или «Отклонить» при листании: показываем следующий лид (старее, иначе новее). */
+async function afterAction(c: BotCtx, sc: 'n' | 'a', id: number, toast: string): Promise<Reply[]> {
+  const th = threshold(c);
+  const next = browseNeighbor(c.db, SC[sc], th, id, 'older') ?? browseNeighbor(c.db, SC[sc], th, id, 'newer');
+  if (!next) return [{ toast }, { ...emptyBrowse(c, SC[sc]), edit: true }];
+  return [{ toast }, { ...(await browseCard(c, next, sc)), edit: true }];
 }
 
 function budgetText(c: BotCtx): string {
@@ -316,10 +350,15 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string): P
     syncTargets(c.db, s.selection);
     return [{ ...catsReply(c), edit: true }];
   }
+  if (kind === 'nav' && (a === 'n' || a === 'a') && (b === 'newer' || b === 'older') && d && /^\d+$/.test(d)) return navigate(c, a, b, Number(d));
   if (kind === 'lead' && b && /^\d+$/.test(b)) {
     const id = Number(b);
-    if (a === 'snooze') return setStatus(c.db, id, 'snoozed') ? [{ toast: 'Отложено', clearButtons: true }] : [{ toast: 'Лид не найден' }];
-    if (a === 'dismiss') return setStatus(c.db, id, 'dismissed') ? [{ toast: 'Отклонено', clearButtons: true }] : [{ toast: 'Лид не найден' }];
+    const sc = d === 'n' || d === 'a' ? d : null;
+    if (a === 'snooze' || a === 'dismiss') {
+      if (!setStatus(c.db, id, a === 'snooze' ? 'snoozed' : 'dismissed')) return [{ toast: 'Лид не найден' }];
+      const toast = a === 'snooze' ? 'Отложено' : 'Отклонено';
+      return sc ? afterAction(c, sc, id, toast) : [{ toast, clearButtons: true }];
+    }
     if (a === 'letter') return makeLetter(c, id, d);
     if (a === 'draft') return makeDraft(c, id);
     if (a === 'st') return statusCb(c, id, d);

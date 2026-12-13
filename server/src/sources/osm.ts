@@ -63,7 +63,8 @@ export function parseOverpass(json: unknown, city: string, category: string): Ca
     out.push({
       source: 'osm', ref: `${e.type}/${e.id}`, city, category, name,
       website: website?.trim() || undefined,
-      phone: (t.phone ?? t['contact:phone'])?.trim() || undefined,
+      phone: [t.phone, t['contact:phone'], t.mobile, t['contact:mobile']].filter(Boolean).join(';').trim() || undefined,
+      whatsapp: (t['contact:whatsapp'] ?? t.whatsapp)?.trim() || undefined,
       email: (t.email ?? t['contact:email'])?.split(';')[0]?.trim() || undefined,
       address,
     });
