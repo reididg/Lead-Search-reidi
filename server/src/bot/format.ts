@@ -53,7 +53,7 @@ export const navButtons = (sc: 'n' | 'a', id: number): Btn[] => [
 /** Кнопки под карточкой лида внутри меню. sc: 'n' листаем новые, 'a' листаем все. */
 export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'web_state'>, sc: 'n' | 'a'): Btn[][] {
   const rows: Btn[][] = [navButtons(sc, l.id)];
-  if (l.whatsapp) rows.push([{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
+  if (l.whatsapp) rows.push([{ text: 'Сообщение в WhatsApp', data: `wa:${l.id}` }], [{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
   rows.push([{ text: 'Составить письмо', data: `lt:${l.id}` }]);
   if (l.web_state === 'site') rows.push([{ text: 'Проверить сайт заново', data: `an:${l.id}` }]);
   rows.push([{ text: 'Отложить', data: `sn:${l.id}:${sc}` }, { text: 'Отклонить', data: `dm:${l.id}:${sc}` }]);

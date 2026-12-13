@@ -181,6 +181,14 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX idx_ads_status ON ads(status, id);
     `,
   },
+  {
+    id: 7,
+    name: 'letters_channel',
+    sql: `
+      -- Короткие сообщения для WhatsApp лежат рядом с письмами; тема у них пустая.
+      ALTER TABLE letters ADD COLUMN channel TEXT NOT NULL DEFAULT 'email' CHECK (channel IN ('email','wa'));
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {

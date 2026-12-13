@@ -7,7 +7,8 @@ import { generateJson, LlmError, pickFlashModel } from './llm.js';
 import type { FetchFn } from './sources/types.js';
 
 export type Lang = 'lv' | 'ru' | 'en';
-export interface Letter { id: number; lead_id: number; lang: Lang; subject: string; body: string; created_at: string; draft_at: string | null }
+export type Channel = 'email' | 'wa';
+export interface Letter { id: number; lead_id: number; lang: Lang; subject: string; body: string; created_at: string; draft_at: string | null; channel: Channel }
 
 const LANG_NAME: Record<Lang, string> = { lv: 'Latvian', ru: 'Russian', en: 'English' };
 const SIGNOFF: Record<Lang, string> = { lv: 'Ar cieņu,', ru: 'С уважением,', en: 'Best regards,' };
@@ -89,8 +90,8 @@ export function composeFinal(body: string, lang: Lang, s: Pick<AppSettings, 'sen
 
 export interface LetterDeps { db: Db; fetch: FetchFn; apiKey: string; settings: () => AppSettings; saveModel?: (m: string) => void; now?: () => Date }
 
-export async function generateLetter(d: LetterDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<Letter> {
-  const prompt = buildPrompt(lead, analysis, lang);
+/** Запрос к Gemini; если сохранённой модели больше нет (404), берёт актуальную flash-модель и запоминает её. */
+async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
   let model = d.settings().geminiModel;
   let raw: unknown;
   try {
@@ -103,6 +104,11 @@ export async function generateLetter(d: LetterDeps, lead: Lead, analysis: Stored
     d.saveModel?.(alt);
     raw = await generateJson(d.fetch, d.apiKey, model, prompt);
   }
+  return raw;
+}
+
+export async function generateLetter(d: LetterDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<Letter> {
+  const raw = await askModel(d, buildPrompt(lead, analysis, lang));
   const o = raw as { subject?: unknown; body?: unknown };
   if (typeof o?.subject !== 'string' || typeof o?.body !== 'string' || o.body.trim().length < 40) throw new LlmError('Gemini вернул пустое письмо, попробуйте ещё раз');
   const subject = stripDashes(o.subject).replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -110,11 +116,55 @@ export async function generateLetter(d: LetterDeps, lead: Lead, analysis: Stored
   if (hasBadDash(subject) || hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
   const now = (d.now?.() ?? new Date()).toISOString();
   const r = d.db.prepare('INSERT INTO letters (lead_id, lang, subject, body, created_at) VALUES (?,?,?,?,?)').run(lead.id, lang, subject, body, now);
-  return { id: Number(r.lastInsertRowid), lead_id: lead.id, lang, subject, body, created_at: now, draft_at: null };
+  return { id: Number(r.lastInsertRowid), lead_id: lead.id, lang, subject, body, created_at: now, draft_at: null, channel: 'email' };
 }
 
-export function latestLetter(db: Db, leadId: number): Letter | undefined {
-  return db.prepare('SELECT * FROM letters WHERE lead_id = ? ORDER BY id DESC LIMIT 1').get(leadId) as Letter | undefined;
+const OPT_OUT_WA: Record<Lang, string> = {
+  lv: 'Ja nav aktuāli, atbildiet «Nē».',
+  ru: 'Если неинтересно, ответьте «Нет».',
+  en: 'If not relevant, just reply “No”.',
+};
+
+export function buildWaPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
+  const cat = categoryByKey(lead.category)?.label ?? lead.category;
+  const facts = factsForPrompt(lead, analysis);
+  return [
+    `You write a very short first WhatsApp message from a freelance web designer to a local business in Latvia.`,
+    `Write in ${LANG_NAME[lang]}. Use the formal "you" form.`,
+    `Business: ${lead.name ?? 'the business'}, city: ${lead.city}, kind of business: ${cat}.`,
+    `Verified facts. Use ONLY these, never invent anything else, no numbers, no claims about the business beyond them:`,
+    ...facts.map((f) => `- ${f}`),
+    ``,
+    `Rules:`,
+    `- 2 to 3 short sentences, at most 230 characters in total. Start with a short greeting, address the company in general.`,
+    `- Say you are a web designer, mention at most one of the facts kindly, offer a simple modern website or a refresh, and ask if they would like to see examples.`,
+    `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
+    `- No emojis, no links, no signature, no sender name, no unsubscribe text, they are added automatically.`,
+    `Return JSON only: {"body": "the message text"}.`,
+  ].join('\n');
+}
+
+export function composeWa(body: string, lang: Lang, s: Pick<AppSettings, 'senderName' | 'portfolioUrl'>): string {
+  const lines = [stripDashes(body).trim(), '', s.senderName];
+  if (s.portfolioUrl) lines.push(s.portfolioUrl);
+  lines.push('', OPT_OUT_WA[lang]);
+  return lines.join('\n');
+}
+
+export async function generateWaMessage(d: LetterDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<Letter> {
+  const raw = await askModel(d, buildWaPrompt(lead, analysis, lang));
+  const o = raw as { body?: unknown };
+  if (typeof o?.body !== 'string' || o.body.trim().length < 30) throw new LlmError('Gemini вернул пустое сообщение, попробуйте ещё раз');
+  if (o.body.length > 420) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
+  const body = composeWa(o.body, lang, d.settings());
+  if (hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
+  const now = (d.now?.() ?? new Date()).toISOString();
+  const r = d.db.prepare("INSERT INTO letters (lead_id, lang, subject, body, created_at, channel) VALUES (?,?,?,?,?,'wa')").run(lead.id, lang, '', body, now);
+  return { id: Number(r.lastInsertRowid), lead_id: lead.id, lang, subject: '', body, created_at: now, draft_at: null, channel: 'wa' };
+}
+
+export function latestLetter(db: Db, leadId: number, channel: Channel = 'email'): Letter | undefined {
+  return db.prepare('SELECT * FROM letters WHERE lead_id = ? AND channel = ? ORDER BY id DESC LIMIT 1').get(leadId, channel) as Letter | undefined;
 }
 
 export function editLetter(db: Db, id: number, patch: { subject?: string; body?: string }): void {

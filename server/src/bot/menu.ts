@@ -9,7 +9,7 @@ import { editLetter, latestLetter } from '../letters.js';
 import { esc, checkPairing, HELP_TEXT, KEY_DEFS, saveKey, statusText, type BotCtx, type Pending, type Reply } from './core.js';
 import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn } from './format.js';
 import { adCount, adFirst, adNeighbor, adPosition, fetchChannel, getAd, insertAd, parseChannelName, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
-import { makeDraft, makeLetter, pipe, showLetter } from './outreach.js';
+import { makeDraft, makeLetter, makeWa, pipe, showLetter, showWa } from './outreach.js';
 
 export type Emit = (r: Reply) => Promise<void>;
 const noEmit: Emit = async () => {};
@@ -330,6 +330,13 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       await emit({ text: 'Составляю письмо…', image: 'letter', buttons: [] });
       return [await makeLetter(c, id, b)];
     }
+    case 'wa': {
+      if (id === null) return [];
+      if (getLead(c.db, id)?.status === 'declined') return [await makeWa(c, id, b)];
+      if (b === undefined && latestLetter(c.db, id, 'wa')) return [showWa(c, id)];
+      await emit({ text: 'Составляю сообщение…', image: 'letter', buttons: [] });
+      return [await makeWa(c, id, b)];
+    }
     case 'dr': {
       if (id === null) return [];
       await emit({ text: 'Создаю черновик в Gmail…', image: 'letter', buttons: [] });
@@ -337,6 +344,12 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       return [...(r.toast ? [{ toast: r.toast }] : []), r.screen];
     }
     case 'ed': {
+      if (b === 'w') {
+        const m = id === null ? undefined : latestLetter(c.db, id, 'wa');
+        if (id === null || !m) return [{ toast: 'Сначала составьте сообщение' }];
+        c.pending.set(chatId, { kind: 'wabody', id });
+        return [prompt('Новый текст сообщения', 'Пришлите текст целиком, вместе с подписью. Длинные и средние тире бот заменит на запятые.', `wa:${id}`)];
+      }
       const letter = id === null ? undefined : latestLetter(c.db, id);
       if (id === null || !letter) return [{ toast: 'Сначала составьте письмо' }];
       c.pending.set(chatId, { kind: b === 's' ? 'subject' : 'body', id });
@@ -349,8 +362,12 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     }
     case 'lg': {
       if (id === null || !getLead(c.db, id)) return [{ toast: 'Лид не найден' }];
-      const yes = b === 'y';
+      const yes = b?.[0] === 'y';
       setLegal(c.db, id, yes ? 'confirmed' : 'not_entity');
+      if (b?.endsWith('w')) {
+        await emit({ text: 'Составляю сообщение…', image: 'letter', buttons: [] });
+        return [{ toast: 'Отмечено: юрлицо' }, await makeWa(c, id)];
+      }
       return [{ toast: yes ? 'Отмечено: юрлицо' : 'Отмечено: не юрлицо' }, showLetter(c, id, yes ? 'Вы подтвердили, что это юрлицо. Ответственность за проверку на вас.' : 'Отмечено как не юрлицо, письмо не создаётся.')];
     }
     case 'st': {
@@ -492,6 +509,13 @@ async function onInput(c: BotCtx, chatId: number, text: string, p: Pending): Pro
       c.pending.delete(chatId);
       editLetter(c.db, latestLetter(c.db, p.id!)!.id, { [p.kind]: text });
       return [showLetter(c, p.id!, 'Сохранено. Тире заменены на запятые.')];
+    }
+    case 'wabody': {
+      c.pending.delete(chatId);
+      const m = latestLetter(c.db, p.id!, 'wa');
+      if (!m) return [home(c)];
+      editLetter(c.db, m.id, { body: text });
+      return [showWa(c, p.id!, 'Сохранено. Тире заменены на запятые.')];
     }
     case 'portfolio': {
       let url = '';

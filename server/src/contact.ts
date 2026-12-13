@@ -58,3 +58,9 @@ export function waFromPage(html: string): WaContact | null {
 export const formatPhone = (n: string) => (n.startsWith('371') && n.length === 11 ? `+371 ${n.slice(3, 5)} ${n.slice(5, 8)} ${n.slice(8)}` : `+${n}`);
 
 export const waUrl = (n: string) => `https://wa.me/${n}`;
+
+/** Ссылка, которая открывает WhatsApp с уже набранным текстом. Слишком длинную Telegram в кнопке не примет, тогда null. */
+export function waLink(n: string, text: string): string | null {
+  const url = `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
+  return url.length <= 1900 ? url : null;
+}

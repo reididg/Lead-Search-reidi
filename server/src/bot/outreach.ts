@@ -5,7 +5,8 @@ import { fetchGoogleDetails } from '../sources/google.js';
 import { getLead, setStatus, type Lead } from '../leads.js';
 import { getAnalysis } from '../analyze.js';
 import { analyzeLead, ensureLegal, type PipelineDeps } from '../pipeline.js';
-import { generateLetter, hasBadDash, latestLetter, markDraft, type Lang, type Letter } from '../letters.js';
+import { generateLetter, generateWaMessage, hasBadDash, latestLetter, markDraft, type Lang, type Letter } from '../letters.js';
+import { formatPhone, waLink, waUrl } from '../contact.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
@@ -136,4 +137,73 @@ export async function makeDraft(c: BotCtx, id: number): Promise<{ toast?: string
   markDraft(c.db, letter.id);
   setStatus(c.db, id, 'draft');
   return { toast: 'Черновик создан', screen: letterPreview(c, getLead(c.db, id)!, { ...letter, draft_at: new Date().toISOString() }, 'Черновик лежит в Gmail, раздел «Черновики». Проверьте письмо и отправьте сами, потом отметьте результат.') };
+}
+
+// ---------- Сообщение в WhatsApp ----------
+
+export function waButtons(l: Lead, letter: Letter): Btn[][] {
+  const id = l.id;
+  const link = l.whatsapp ? (waLink(l.whatsapp, letter.body) ?? waUrl(l.whatsapp)) : null;
+  const rows: Btn[][] = [];
+  if (link) rows.push([{ text: 'Открыть WhatsApp с текстом', url: link }]);
+  rows.push([{ text: 'LV', data: `wa:${id}:lv` }, { text: 'RU', data: `wa:${id}:ru` }, { text: 'EN', data: `wa:${id}:en` }]);
+  rows.push([{ text: 'Править текст', data: `ed:${id}:w` }]);
+  if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Это SIA или AS', data: `lg:${id}:yw` }]);
+  rows.push([{ text: 'Отправлено', data: `st:${id}:sent` }, { text: 'Ответили', data: `st:${id}:replied` }, { text: 'Отказ', data: `st:${id}:declined` }]);
+  rows.push(back(id));
+  return rows;
+}
+
+export function waPreview(c: BotCtx, l: Lead, letter: Letter, notice?: string): Reply {
+  const tooLong = l.whatsapp ? waLink(l.whatsapp, letter.body) === null : false;
+  const lines = [
+    ...(notice ? [`<i>${esc(notice)}</i>`, ''] : []),
+    `<b>Сообщение для №${l.id}${l.name ? `, ${esc(l.name)}` : ''}</b> (${letter.lang.toUpperCase()})`,
+    l.whatsapp ? `Номер: ${esc(formatPhone(l.whatsapp))} · ${l.wa_basis === 'link' ? 'WhatsApp указан владельцем' : 'мобильный, WhatsApp вероятен, но не проверен'}` : 'Номера для WhatsApp нет',
+    '',
+    `<code>${esc(letter.body)}</code>`,
+    '',
+    '<i>Нажмите «Открыть WhatsApp с текстом»: чат откроется с готовым сообщением, останется нажать «Отправить». Бот сам ничего не отправляет.</i>',
+    ...(tooLong ? ['⚠ Текст слишком длинный для ссылки: чат откроется пустым, скопируйте текст выше (нажмите на него).'] : []),
+    ...(mayEmail(l.legal_state) ? [] : [`⚠ ${esc(LEGAL_LABEL[l.legal_state])}. ${l.legal_state === 'not_entity' ? 'Писать физлицам без согласия нельзя.' : 'Если это SIA или AS, подтвердите кнопкой ниже.'}`]),
+    ...(c.settings().portfolioUrl ? [] : ['⚠ Ссылка на портфолио не задана (меню «Настройки»).']),
+  ];
+  return { text: lines.join('\n'), image: 'letter', buttons: waButtons(l, letter) };
+}
+
+export function showWa(c: BotCtx, id: number, notice?: string): Reply {
+  const lead = getLead(c.db, id), letter = latestLetter(c.db, id, 'wa');
+  if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
+  if (!letter) return fail(id, 'Сообщения ещё нет.');
+  return waPreview(c, lead, letter, notice);
+}
+
+export async function makeWa(c: BotCtx, id: number, langArg?: string): Promise<Reply> {
+  let lead = getLead(c.db, id);
+  if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
+  if (lead.status === 'declined') return fail(id, `№${id}: компания отказалась, больше ей ничего не предлагаем.`);
+  if (!lead.whatsapp) return fail(id, 'Номера для WhatsApp у этого лида нет.');
+  const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
+  if (!apiKey) return fail(id, 'Для сообщений нужен ключ Gemini: меню «Ключи», пункт «Gemini».');
+  const lang = (langArg && LANGS.includes(langArg as Lang) ? langArg : c.settings().defaultLanguage) as Lang;
+
+  if (lead.web_state === 'site' && !getAnalysis(c.db, id)) {
+    const out = await analyzeLead(pipe(c), lead).catch(() => null);
+    if (out) lead = out.lead;
+  } else {
+    await ensureLegal(pipe(c), lead).catch(() => null);
+    lead = getLead(c.db, id)!;
+  }
+  if (lead.legal_state === 'not_entity') return fail(id, 'Это не юрлицо: по закону писать без согласия нельзя, сообщение не создаю.');
+  const named = await withName(c, lead);
+  if (typeof named === 'string') return fail(id, named);
+  try {
+    const m = await generateWaMessage(
+      { db: c.db, fetch: c.fetch, apiKey, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); } },
+      named, getAnalysis(c.db, id), lang,
+    );
+    return waPreview(c, named, m);
+  } catch (e) {
+    return fail(id, `Не получилось составить сообщение: ${esc(e instanceof LlmError || e instanceof Error ? e.message : 'ошибка')}`);
+  }
 }
