@@ -73,7 +73,12 @@ describe('OpenStreetMap', () => {
     const f = fakeFetch(() => ({ ok: true, status: 200, text: async () => page, json: async () => { throw new SyntaxError('x'); } }));
     await expect(searchOsm({ city: 'Rīga', category: 'cafe' }, { fetch: f, endpoints: ['https://a.example/x', 'https://b.example/x'] })).rejects.toThrow(/a\.example: runtime error.*b\.example: runtime error/);
   });
-  it('ошибка клиента не перебирает серверы', async () => {
+  it('403 (адрес заблокирован одним сервером) не останавливает поиск', async () => {
+    const f = fakeFetch((url) => (url.includes('overpass-api.de') ? jsonResponse({}, 403) : jsonResponse({ elements: [{ type: 'node', id: 9, tags: { name: 'Z' } }] })));
+    const r = await searchOsm({ city: 'Rīga', category: 'cafe' }, { fetch: f, endpoints: ['https://overpass-api.de/a', 'https://b.example/a'] });
+    expect(r).toHaveLength(1);
+  });
+  it('ошибка запроса (400) не перебирает серверы', async () => {
     const f = fakeFetch(() => jsonResponse({}, 400));
     await expect(searchOsm({ city: 'X', category: 'cafe' }, { fetch: f })).rejects.toThrow(/400/);
     expect(f.calls).toHaveLength(1);

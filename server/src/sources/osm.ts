@@ -70,12 +70,13 @@ export async function searchOsm(
     try {
       const res = await deps.fetch(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': deps.userAgent ?? 'LeadHunter/0.1 (personal lead research tool)' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json, */*;q=0.5', 'user-agent': deps.userAgent ?? 'LeadHunter/0.1 (personal lead research tool)' },
         body: `data=${encodeURIComponent(query)}`,
         signal: AbortSignal.timeout(90_000),
       });
-      if (res.status === 429 || res.status >= 500) { errors.push(`${host}: код ${res.status}`); continue; }
-      if (!res.ok) throw new SourceError('osm', `Overpass вернул ${res.status}`, res.status);
+      // 400 значит, что сломан сам запрос: другие серверы не помогут. Всё остальное (403 блокировка адреса, 406, 429, 5xx) относится к конкретному серверу.
+      if (res.status === 400) throw new SourceError('osm', `Overpass вернул 400 (ошибка в запросе): ${overpassErrorText(await res.text())}`, 400);
+      if (!res.ok) { errors.push(`${host}: код ${res.status}`); continue; }
       const body = await res.text();
       let json: unknown;
       try { json = JSON.parse(body); } catch { errors.push(`${host}: ${overpassErrorText(body)}`); continue; }
@@ -83,7 +84,7 @@ export async function searchOsm(
       if (remark && !Array.isArray((json as { elements?: unknown }).elements)) { errors.push(`${host}: ${remark.slice(0, 120)}`); continue; }
       return parseOverpass(json, args.city, args.category);
     } catch (e) {
-      if (e instanceof SourceError && e.status && e.status < 500 && e.status !== 429) throw e;
+      if (e instanceof SourceError && e.status === 400) throw e;
       errors.push(`${host}: ${e instanceof Error ? (e.name === 'TimeoutError' ? 'нет ответа за 90 с' : e.message) : String(e)}`);
     }
   }
