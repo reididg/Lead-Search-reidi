@@ -107,7 +107,7 @@ function pair(c: BotCtx, chatId: number, code: string): Reply[] {
   }
   c.pairing.limiter.reset(k);
   c.update({ telegram: { ownerId: chatId } });
-  return [{ text: `Готово, бот привязан к вам. Больше никто им пользоваться не сможет.\n\n${HELP}\n\nНачните с /setup\n\nВаш Telegram ID: <code>${chatId}</code>. Если бот работает на сервере с временной памятью (Render), добавьте в его настройки переменную OWNER_CHAT_ID с этим числом, иначе после перезапуска он не найдёт резервную копию.` }];
+  return [{ text: `Готово, бот привязан к вам. Больше никто им пользоваться не сможет.\n\n${HELP}\n\nНачните с /setup\n\nВаш Telegram ID: <code>${chatId}</code>. Если это не тот ID, что зашит в коде бота, задайте его в настройках сервера переменной OWNER_CHAT_ID, иначе после перезапуска бот не найдёт резервную копию.` }];
 }
 
 function status(c: BotCtx): string {

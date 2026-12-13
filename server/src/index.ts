@@ -18,6 +18,8 @@ import { downloadBackup, uploadBackup } from './bot/backup-telegram.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
+// Лёгкий HTTP-ответ для внешнего пинга: он не даёт бесплатному серверу заснуть.
+const web = config.PORT ? http.createServer((_req, res) => { res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok'); }).listen(config.PORT, '0.0.0.0') : null;
 const db = openDb(config.dbPath);
 const settings = () => getSettings(db);
 const secrets = new SecretStore(db, config.keyPath, config.ENCRYPTION_KEY);
@@ -106,19 +108,36 @@ async function doBackup(): Promise<void> {
   }
 }
 
+const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+  Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${what}: нет ответа за ${ms / 1000} с`)), ms))]);
+
 async function restoreOnStart(): Promise<void> {
-  if (settings().telegram.ownerId !== null || !config.OWNER_CHAT_ID) return;
+  const owner = config.OWNER_CHAT_ID;
+  if (settings().telegram.ownerId !== null || !owner) return;
+  let restored = false;
   try {
-    const r = await downloadBackup(tg.bot.api, config.TELEGRAM_BOT_TOKEN, config.OWNER_CHAT_ID, config.TELEGRAM_API_ROOT);
-    if (!r) { log('Резервной копии в чате нет, начинаю с чистой базы'); return; }
-    const counts = restoreFrom(db, r.buf);
-    syncTargets(db, settings().selection);
-    lastBackupMsg = r.messageId;
-    lastHash = stateHash(db);
-    log(`Данные восстановлены из копии: ${JSON.stringify(counts)}`);
-    await tg.send(config.OWNER_CHAT_ID, { text: `Я перезапускался. Данные восстановлены из резервной копии: лидов ${counts.leads ?? 0}, целей поиска ${counts.search_targets ?? 0}.`, silent: true });
+    const r = await withTimeout(downloadBackup(tg.bot.api, config.TELEGRAM_BOT_TOKEN, owner, config.TELEGRAM_API_ROOT), 30_000, 'Поиск резервной копии');
+    if (!r) log('Резервной копии в чате нет');
+    else {
+      const counts = restoreFrom(db, r.buf);
+      syncTargets(db, settings().selection);
+      lastBackupMsg = r.messageId;
+      lastHash = stateHash(db);
+      restored = true;
+      log(`Данные восстановлены из копии: ${JSON.stringify(counts)}`);
+      await tg.send(owner, { text: `Я перезапускался. Данные восстановлены из резервной копии: лидов ${counts.leads ?? 0}, целей поиска ${counts.search_targets ?? 0}.`, silent: true });
+    }
   } catch (e) {
     log(`Не удалось восстановить данные: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // OWNER_CHAT_ID задаёт владелец в настройках сервера, поэтому ему можно доверять:
+  // без копии привязываем бота к этому чату сами, чтобы он не молчал.
+  if (settings().telegram.ownerId === null) {
+    updateSettings(db, { telegram: { ownerId: owner } });
+    log(`Бот привязан к OWNER_CHAT_ID ${owner}`);
+  }
+  if (!restored) {
+    await tg.send(owner, { text: 'Я перезапустился и не нашёл резервной копии, поэтому города, ключи и найденные лиды придётся добавить заново: /setup. Бот уже привязан к вам, /start не нужен.' }).catch((e) => log(`Не удалось написать владельцу: ${e instanceof Error ? e.message : e}`));
   }
 }
 await restoreOnStart();
@@ -126,8 +145,6 @@ await restoreOnStart();
 scheduler.register({ name: 'backup', intervalSeconds: 300, run: () => doBackup() });
 scheduler.start();
 
-// Лёгкий HTTP-ответ для внешнего пинга: он не даёт бесплатному серверу заснуть.
-const web = config.PORT ? http.createServer((_req, res) => { res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok'); }).listen(config.PORT, '0.0.0.0') : null;
 
 const shutdown = async (sig: string) => {
   log(`${sig}: остановка`);
