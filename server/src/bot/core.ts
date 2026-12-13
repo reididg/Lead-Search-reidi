@@ -38,9 +38,11 @@ export interface BotCtx {
   restart: () => void;
 }
 
+// Старые ключи Google начинаются с AIza, новые с AQ. (с точкой внутри).
+const GOOGLE_KEY = /^(?:AIza|AQ\.)[\w.-]{26,}$/;
 const KEY_ALIASES: Record<string, { name: SecretName; hint: string; check: (v: string) => string | null }> = {
-  gemini: { name: 'gemini_api_key', hint: 'ключ Gemini', check: (v) => (/^AIza[\w-]{30,}$/.test(v) ? null : 'Ключ Gemini начинается с AIza и содержит около 39 символов') },
-  places: { name: 'google_places_key', hint: 'ключ Google Places', check: (v) => (/^AIza[\w-]{30,}$/.test(v) ? null : 'Ключ Google начинается с AIza и содержит около 39 символов') },
+  gemini: { name: 'gemini_api_key', hint: 'ключ Gemini', check: (v) => (GOOGLE_KEY.test(v) ? null : 'Ключ Gemini начинается с AIza или AQ., без пробелов, не короче 30 символов') },
+  places: { name: 'google_places_key', hint: 'ключ Google Places', check: (v) => (GOOGLE_KEY.test(v) ? null : 'Ключ Google начинается с AIza или AQ., без пробелов, не короче 30 символов') },
   gmail: { name: 'gmail_address', hint: 'адрес Gmail', check: (v) => (/^[^\s@]+@gmail\.com$/i.test(v) ? null : 'Нужен адрес вида имя@gmail.com') },
   gmailpass: { name: 'gmail_app_password', hint: 'пароль приложения Gmail', check: (v) => (/^[a-z]{16}$/.test(v) ? null : 'Пароль приложения состоит из 16 латинских букв (пробелы можно оставить)') },
 };

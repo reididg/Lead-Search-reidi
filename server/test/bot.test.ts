@@ -98,6 +98,13 @@ describe('ключи', () => {
     expect(text(await t.say('/status'))).toMatch(/Gemini: есть/);
     expect(text(await t.say('/status'))).not.toContain(GEM);
   });
+  it('принимает новый формат ключа Google (AQ. с точкой)', async () => {
+    const t = await paired(setup());
+    const k = 'AQ.' + 'Ab8R'.repeat(12);
+    const r = await t.say(`/key gemini ${k}`);
+    expect(r[0]!.deleteIncoming).toBe(true);
+    expect(t.secrets.get('gemini_api_key')).toBe(k);
+  });
   it('неверный формат не сохраняется, но сообщение всё равно удаляется', async () => {
     const t = await paired(setup());
     const r = await t.say('/key gemini секретная-строка');
