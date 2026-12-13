@@ -1,11 +1,23 @@
 import { categoryByKey } from '../categories.js';
 import { type Candidate, type FetchFn, SourceError } from './types.js';
 
+// Публичные серверы часто «лежат» (отвечают страницей-ошибкой с кодом 200), поэтому зеркал несколько.
 export const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://lz4.overpass-api.de/api/interpreter',
+  'https://z.overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
+
+/** Достаёт короткое понятное сообщение из страницы-ошибки Overpass. */
+export function overpassErrorText(body: string): string {
+  const m = /Error<\/strong>:\s*([^<]+)/i.exec(body) ?? /<remark>\s*([^<]+)/i.exec(body) ?? /"remark"\s*:\s*"([^"]+)"/.exec(body);
+  const text = (m?.[1] ?? body.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return text.slice(0, 120) || 'пустой ответ';
+}
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
@@ -52,8 +64,9 @@ export async function searchOsm(
   if (!cat) throw new SourceError('osm', `Неизвестная категория: ${args.category}`);
   const query = buildOverpassQuery(args.city, cat.osm);
   const endpoints = deps.endpoints ?? OVERPASS_ENDPOINTS;
-  let lastErr: unknown;
+  const errors: string[] = [];
   for (const url of endpoints) {
+    const host = new URL(url).host;
     try {
       const res = await deps.fetch(url, {
         method: 'POST',
@@ -61,13 +74,18 @@ export async function searchOsm(
         body: `data=${encodeURIComponent(query)}`,
         signal: AbortSignal.timeout(90_000),
       });
-      if (res.status === 429 || res.status >= 500) { lastErr = new SourceError('osm', `Overpass ${res.status} (${new URL(url).host})`, res.status); continue; }
+      if (res.status === 429 || res.status >= 500) { errors.push(`${host}: код ${res.status}`); continue; }
       if (!res.ok) throw new SourceError('osm', `Overpass вернул ${res.status}`, res.status);
-      return parseOverpass(await res.json(), args.city, args.category);
+      const body = await res.text();
+      let json: unknown;
+      try { json = JSON.parse(body); } catch { errors.push(`${host}: ${overpassErrorText(body)}`); continue; }
+      const remark = (json as { remark?: string })?.remark;
+      if (remark && !Array.isArray((json as { elements?: unknown }).elements)) { errors.push(`${host}: ${remark.slice(0, 120)}`); continue; }
+      return parseOverpass(json, args.city, args.category);
     } catch (e) {
-      lastErr = e;
       if (e instanceof SourceError && e.status && e.status < 500 && e.status !== 429) throw e;
+      errors.push(`${host}: ${e instanceof Error ? (e.name === 'TimeoutError' ? 'нет ответа за 90 с' : e.message) : String(e)}`);
     }
   }
-  throw lastErr instanceof Error ? lastErr : new SourceError('osm', 'Все серверы Overpass недоступны');
+  throw new SourceError('osm', `все серверы OSM не ответили (${errors.join('; ')})`);
 }

@@ -84,7 +84,8 @@ export async function runSearch(deps: SearchDeps): Promise<SearchReport> {
         rep.scans++;
       } catch (e) {
         recordScan(deps, t.city, t.category, 'osm', 'error', 0);
-        rep.warnings.push(`OpenStreetMap, ${t.city}: ${e instanceof Error ? e.message : String(e)}`);
+        const w = `OpenStreetMap, ${t.city}: ${e instanceof Error ? e.message : String(e)}`;
+        if (!rep.warnings.includes(w)) rep.warnings.push(w);
       }
     }
   }

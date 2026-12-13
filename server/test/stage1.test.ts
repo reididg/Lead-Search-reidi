@@ -58,9 +58,20 @@ describe('OpenStreetMap', () => {
   });
   it('переключается на запасной сервер при 429 и 504', async () => {
     const f = fakeFetch((url) => (url.includes('overpass-api.de') ? jsonResponse({}, 429) : url.includes('private.coffee') ? jsonResponse({}, 504) : jsonResponse({ elements: [{ type: 'node', id: 9, tags: { name: 'Z' } }] })));
-    const r = await searchOsm({ city: 'Rīga', category: 'cafe' }, { fetch: f });
+    const r = await searchOsm({ city: 'Rīga', category: 'cafe' }, { fetch: f, endpoints: ['https://overpass-api.de/a', 'https://overpass.private.coffee/a', 'https://c.example/a'] });
     expect(r).toHaveLength(1);
     expect(f.calls).toHaveLength(3);
+  });
+  it('страница-ошибка с кодом 200 не ломает поиск: берётся следующее зеркало', async () => {
+    const page = '<?xml version="1.0"?><html><body><p><strong style="color:#FF0000">Error</strong>: runtime error: open64: 2 No such file </p></body></html>';
+    const f = fakeFetch((url) => (url.includes('overpass-api.de') ? { ok: true, status: 200, text: async () => page, json: async () => { throw new SyntaxError('x'); } } : jsonResponse({ elements: [{ type: 'node', id: 9, tags: { name: 'Z' } }] })));
+    const r = await searchOsm({ city: 'Rīga', category: 'cafe' }, { fetch: f, endpoints: ['https://overpass-api.de/a', 'https://b.example/a'] });
+    expect(r).toHaveLength(1);
+  });
+  it('если все зеркала не ответили, в ошибке видно причину по каждому', async () => {
+    const page = '<html><body><strong>Error</strong>: runtime error: open64: 2 No such file </body></html>';
+    const f = fakeFetch(() => ({ ok: true, status: 200, text: async () => page, json: async () => { throw new SyntaxError('x'); } }));
+    await expect(searchOsm({ city: 'Rīga', category: 'cafe' }, { fetch: f, endpoints: ['https://a.example/x', 'https://b.example/x'] })).rejects.toThrow(/a\.example: runtime error.*b\.example: runtime error/);
   });
   it('ошибка клиента не перебирает серверы', async () => {
     const f = fakeFetch(() => jsonResponse({}, 400));
