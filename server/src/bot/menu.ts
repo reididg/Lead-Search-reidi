@@ -8,6 +8,7 @@ import { analyzeLead } from '../pipeline.js';
 import { editLetter, latestLetter } from '../letters.js';
 import { esc, checkPairing, HELP_TEXT, KEY_DEFS, saveKey, statusText, type BotCtx, type Pending, type Reply } from './core.js';
 import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn } from './format.js';
+import { adCount, adFirst, adNeighbor, adPosition, getAd, insertAd, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
 import { makeDraft, makeLetter, pipe, showLetter } from './outreach.js';
 
 export type Emit = (r: Reply) => Promise<void>;
@@ -23,7 +24,7 @@ const pairs = (items: Btn[], per = 2): Btn[][] => Array.from({ length: Math.ceil
 
 export function home(c: BotCtx, extra?: string): Reply {
   const s = c.settings(), t = th(c);
-  const newN = browseCount(c.db, 'new', t), allN = browseCount(c.db, 'all', t);
+  const newN = browseCount(c.db, 'new', t), allN = browseCount(c.db, 'all', t), adsN = adCount(c.db, 'n', new Date());
   const last = (c.db.prepare('SELECT MAX(last_run_at) t FROM scans').get() as { t: string | null }).t;
   const notices = [...c.notices.splice(0), ...(extra ? [extra] : [])];
   const hints: string[] = [];
@@ -40,9 +41,10 @@ export function home(c: BotCtx, extra?: string): Reply {
     text: lines.join('\n'), image: 'home',
     buttons: [
       [{ text: `Новые лиды (${newN})`, data: 'l:n' }, { text: `Все лиды (${allN})`, data: 'l:a' }],
-      [{ text: 'Искать сейчас', data: 's' }, { text: 'Города и категории', data: 'c' }],
-      [{ text: 'Настройки', data: 'se' }, { text: 'Ключи', data: 'k' }],
-      [{ text: 'Статус и лимиты', data: 'su' }, { text: 'Помощь', data: 'hp' }],
+      [{ text: `Объявления (${adsN})`, data: 'd:n' }, { text: 'Искать сейчас', data: 's' }],
+      [{ text: 'Города и категории', data: 'c' }, { text: 'Настройки', data: 'se' }],
+      [{ text: 'Ключи', data: 'k' }, { text: 'Статус и лимиты', data: 'su' }],
+      [{ text: 'Помощь', data: 'hp' }],
     ],
   };
 }
@@ -93,6 +95,49 @@ async function openLead(c: BotCtx, id: number, sc?: 'n' | 'a', notice?: string):
 async function afterAction(c: BotCtx, sc: 'n' | 'a', id: number, toast: string): Promise<Reply[]> {
   const next = browseNeighbor(c.db, SC[sc], th(c), id, 'older') ?? browseNeighbor(c.db, SC[sc], th(c), id, 'newer');
   return [{ toast }, next ? await cardFor(c, next, sc) : emptyList(SC[sc])];
+}
+
+// ---------- Объявления ----------
+
+const adSc = (s?: string): 'n' | 'a' => (s === 'a' ? 'a' : 'n');
+const dayRu = (iso: string) => iso.split('-').reverse().join('.');
+
+function adCard(c: BotCtx, ad: Ad, sc: 'n' | 'a', notice?: string): Reply {
+  const now = new Date();
+  const total = adCount(c.db, sc, now), pos = adPosition(c.db, sc, now, ad.id);
+  const lines = [
+    ...(notice ? [`<i>${esc(notice)}</i>`, ''] : []),
+    `<b>${esc(ad.title)}</b>`,
+    ...(ad.org ? [esc(ad.org)] : []),
+    `Источник: ${esc(SOURCE_RU[ad.source])} · опубликовано ${dayRu(ad.published_at)}`,
+    ...(ad.deadline ? [`Срок подачи: <b>${dayRu(ad.deadline)}</b>`] : []),
+    ...(ad.email ? [`Почта: ${esc(ad.email)}`] : []),
+    ...(ad.phone ? [`Телефон: ${esc(ad.phone)}`] : []),
+    ...(ad.status === 'saved' ? ['Сохранено'] : []),
+    '',
+    pos ? `<b>Объявление ${pos} из ${total}</b>` : `<b>Всего в списке: ${total}</b>`,
+  ];
+  const rows: Btn[][] = [
+    [{ text: '◀ Новее', data: `dn:${sc}:newer:${ad.id}` }, { text: 'Старее ▶', data: `dn:${sc}:older:${ad.id}` }],
+    [{ text: 'Открыть объявление', url: ad.url }],
+    [{ text: ad.status === 'saved' ? 'Убрать из сохранённых' : 'Сохранить', data: `ds:${ad.id}:${sc}` }, { text: 'Скрыть', data: `dh:${ad.id}:${sc}` }],
+    [{ text: 'Добавить ссылку', data: 'da' }, MENU_BTN],
+  ];
+  return { text: lines.join('\n'), image: 'ads', buttons: rows };
+}
+
+function adEmpty(sc: 'n' | 'a', notice?: string): Reply {
+  return {
+    image: 'ads',
+    text: [...(notice ? [`<i>${esc(notice)}</i>`, ''] : []), '<b>Объявления</b>', sc === 'n' ? 'Новых объявлений нет.' : 'Объявлений нет.', 'Бот сам проверяет госзакупки (сайты, веб-услуги) и вакансии на CVMarket. Объявления с ss.lv и других сайтов добавляйте ссылкой.'].join('\n'),
+    buttons: [[{ text: 'Добавить ссылку', data: 'da' }, { text: sc === 'n' ? 'Сохранённые и все' : 'Только новые', data: sc === 'n' ? 'd:a' : 'd:n' }], [MENU_BTN]],
+  };
+}
+
+function adAfter(c: BotCtx, sc: 'n' | 'a', id: number, toast: string): Reply[] {
+  const now = new Date();
+  const next = adNeighbor(c.db, sc, now, id, 'older') ?? adNeighbor(c.db, sc, now, id, 'newer');
+  return [{ toast }, next ? adCard(c, next, sc) : adEmpty(sc)];
 }
 
 // ---------- Экраны разделов ----------
@@ -152,7 +197,7 @@ function settingsScreen(c: BotCtx, notice?: string): Reply {
       [{ text: `Язык писем: ${s.defaultLanguage.toUpperCase()}`, data: 'se:lang' }, { text: `Порог оценки: ${s.notify.leadScoreThreshold}`, data: 'se:th' }],
       [{ text: `Тихие часы: ${quiet}`, data: 'se:quiet' }],
       [{ text: `Google в день: ${s.search.googleDailyRequests}`, data: 'se:daily' }, { text: `Бюджет: ${s.budget.monthlyEurCap} €`, data: 'se:budget' }],
-      [{ text: 'Ссылка на портфолио', data: 'se:portfolio' }],
+      [{ text: `Объявления: ${onOff(s.notify.adsEnabled)}`, data: 'se:ads' }, { text: 'Ссылка на портфолио', data: 'se:portfolio' }],
       [{ text: 'Очистить чат', data: 'cl' }, { text: 'Перезапустить бота', data: 'rs' }],
       [MENU_BTN],
     ],
@@ -195,7 +240,7 @@ async function runSearchScreen(c: BotCtx, emit: Emit): Promise<Reply[]> {
 export async function handleCallback(c: BotCtx, chatId: number, data: string, emit: Emit = noEmit): Promise<Reply[]> {
   if (chatId !== c.settings().telegram.ownerId) return [];
   const [kind, a, b, d] = data.split(':');
-  if (kind !== 'ed' && kind !== 'em' && kind !== 'ca' && kind !== 'k' && !(kind === 'se' && a === 'portfolio')) c.pending.delete(chatId);
+  if (kind !== 'ed' && kind !== 'em' && kind !== 'ca' && kind !== 'da' && kind !== 'k' && !(kind === 'se' && a === 'portfolio')) c.pending.delete(chatId);
   const id = idOf(kind === 'nv' ? d : a);
 
   switch (kind) {
@@ -213,6 +258,28 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       if (!setStatus(c.db, id, kind === 'sn' ? 'snoozed' : 'dismissed')) return [{ toast: 'Лид не найден' }];
       return afterAction(c, scOf(b), id, kind === 'sn' ? 'Отложено' : 'Отклонено');
     }
+    case 'd': { const sc = adSc(a), ad = adFirst(c.db, sc, new Date()); return [ad ? adCard(c, ad, sc) : adEmpty(sc)]; }
+    case 'dn': {
+      const sc = adSc(a), dir = b === 'newer' ? 'newer' : 'older', cur = idOf(d);
+      if (cur === null) return [{ toast: 'Не понял' }];
+      const n = adNeighbor(c.db, sc, new Date(), cur, dir);
+      return n ? [adCard(c, n, sc)] : [{ toast: dir === 'older' ? 'Это самое старое объявление' : 'Это самое новое объявление' }];
+    }
+    case 'dv': { const ad = id === null ? undefined : getAd(c.db, id); return [ad ? adCard(c, ad, adSc(b)) : home(c, 'Такого объявления нет.')]; }
+    case 'ds': {
+      const ad = id === null ? undefined : getAd(c.db, id);
+      if (!ad) return [{ toast: 'Не найдено' }];
+      const saved = ad.status !== 'saved';
+      setAdStatus(c.db, ad.id, saved ? 'saved' : 'new');
+      return [{ toast: saved ? 'Сохранено' : 'Убрано из сохранённых' }, adCard(c, getAd(c.db, ad.id)!, adSc(b))];
+    }
+    case 'dh': {
+      if (id === null || !setAdStatus(c.db, id, 'dismissed')) return [{ toast: 'Не найдено' }];
+      return adAfter(c, adSc(b), id, 'Скрыто');
+    }
+    case 'da':
+      c.pending.set(chatId, { kind: 'ad' });
+      return [prompt('Добавить объявление', 'Пришлите ссылку, при желании со своей пометкой: https://www.ss.lv/… заказ сайта для кафе. Бот страницу не открывает, ссылка просто сохраняется в списке.', 'd:a', 'ads')];
     case 'rm': return id === null ? [] : [{ image: 'help', text: `<b>Удалить лид №${id}?</b>\nЗапись и всё, что с ней связано (анализ, письма), будут стёрты без возможности восстановления.`, buttons: [[{ text: 'Да, удалить', data: `rmy:${id}` }, { text: 'Отмена', data: `ld:${id}:a` }]] }];
     case 'rmy': {
       if (id === null) return [];
@@ -314,6 +381,7 @@ function settings(c: BotCtx, chatId: number, key?: string): Reply[] {
   const s = c.settings();
   switch (key) {
     case undefined: return [settingsScreen(c)];
+    case 'ads': c.update({ notify: { adsEnabled: !s.notify.adsEnabled } }); break;
     case 'osm': c.update({ search: { osmEnabled: !s.search.osmEnabled } }); break;
     case 'google': c.update({ search: { googleEnabled: !s.search.googleEnabled } }); break;
     case 'paid': c.update({ search: { googleAllowPaid: !s.search.googleAllowPaid } }); break;
@@ -356,6 +424,15 @@ async function onInput(c: BotCtx, chatId: number, text: string, p: Pending): Pro
       if (!r.ok) return retry(KEY_DEFS[alias]?.label ?? 'Ключ', KEY_DEFS[alias]?.howTo ?? '', 'k', 'keys', r.text);
       c.pending.delete(chatId);
       return [keysScreen(c, r.text)];
+    }
+    case 'ad': {
+      const m = parseManual(text);
+      if (!m) return retry('Добавить объявление', 'Нужна ссылка, начинающаяся с http:// или https://', 'd:a', 'ads', 'Не вижу ссылки, попробуйте ещё раз.');
+      c.pending.delete(chatId);
+      insertAd(c.db, { source: 'manual', extId: m.url, title: m.title, url: m.url, publishedAt: new Date().toISOString().slice(0, 10) }, new Date(), 365);
+      const row = c.db.prepare("SELECT id FROM ads WHERE source = 'manual' AND ext_id = ?").get(m.url) as { id: number };
+      setAdStatus(c.db, row.id, 'saved');
+      return [adCard(c, getAd(c.db, row.id)!, 'a', 'Ссылка добавлена и сохранена.')];
     }
     case 'email': {
       const v = text.trim().toLowerCase();

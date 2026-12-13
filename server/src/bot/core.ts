@@ -23,7 +23,7 @@ export interface Reply {
 
 /** Что бот ждёт от владельца следующим сообщением (ввод города, ключа, текста письма и т.п.). */
 export interface Pending {
-  kind: 'city' | 'key' | 'email' | 'subject' | 'body' | 'portfolio';
+  kind: 'city' | 'ad' | 'key' | 'email' | 'subject' | 'body' | 'portfolio';
   alias?: string;   // для ключей
   id?: number;      // для писем и почты
 }

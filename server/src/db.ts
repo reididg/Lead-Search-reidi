@@ -125,6 +125,30 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       ALTER TABLE leads ADD COLUMN wa_basis TEXT CHECK (wa_basis IN ('link','mobile'));
     `,
   },
+  {
+    id: 5,
+    name: 'ads',
+    sql: `
+      -- Объявления: публичные закупки, вакансии и ссылки, добавленные вручную.
+      CREATE TABLE ads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (source IN ('iub','cvmarket','manual')),
+        ext_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        org TEXT,
+        url TEXT NOT NULL,
+        deadline TEXT,
+        published_at TEXT NOT NULL,
+        email TEXT,
+        phone TEXT,
+        status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','saved','dismissed')),
+        notified_at TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE (source, ext_id)
+      );
+      CREATE INDEX idx_ads_status ON ads(status, id);
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {
