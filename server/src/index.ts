@@ -25,9 +25,11 @@ const fetchFn = fetch as unknown as FetchFn;
 syncTargets(db, settings().selection);
 
 // Код привязки живёт только в памяти и пишется в журнал. Он нужен, пока бот ни к кому не привязан.
-const pairingCode = randomBytes(4).toString('hex').toUpperCase();
+const pairingCode = (config.PAIRING_CODE ?? randomBytes(4).toString('hex')).toUpperCase();
 if (settings().telegram.ownerId === null) {
-  log(`Бот ещё не привязан. Откройте его в Telegram и отправьте: /start ${pairingCode}`);
+  log(config.PAIRING_CODE
+    ? 'Бот ещё не привязан. Откройте его в Telegram и отправьте /start и ваш код привязки.'
+    : `Бот ещё не привязан. Откройте его в Telegram и отправьте: /start ${pairingCode}`);
 }
 
 const state = { searching: false };
@@ -60,6 +62,8 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
     pairing: { code: pairingCode, limiter: new FailLimiter() },
     runSearch: () => runSearch(searchDeps()),
     send, jobs: () => scheduler.list(), state,
+    // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
+    restart: () => { setTimeout(() => void shutdown('/update'), 2000); },
   };
 }, log, config.TELEGRAM_API_ROOT);
 

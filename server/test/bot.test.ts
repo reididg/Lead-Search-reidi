@@ -19,11 +19,12 @@ function setup(handler: Parameters<typeof fakeFetch>[0] = () => jsonResponse({ e
   const fetch = fakeFetch(handler);
   const secrets = new SecretStore(h.db, path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-')), 'k'));
   const state = { searching: false };
+  const restarts = { n: 0 };
   const ctx: BotCtx = {
     db: h.db, settings: h.settings, update: h.update, secrets, budget: h.budget, fetch,
     pairing: { code: CODE, limiter: new FailLimiter() },
     send: async (chatId, r) => { sent.push({ chatId, r }); },
-    jobs: () => [], state,
+    jobs: () => [], state, restart: () => { restarts.n++; },
     runSearch: () => runSearch({
       db: h.db, fetch, settings: h.settings, budget: h.budget, now: h.clock.get,
       googleKey: () => (secrets.has('google_places_key') ? secrets.get('google_places_key') : undefined),
@@ -32,7 +33,7 @@ function setup(handler: Parameters<typeof fakeFetch>[0] = () => jsonResponse({ e
     }),
   };
   const say = async (text: string, chat = OWNER) => handleText(ctx, chat, text);
-  return { ...h, ctx, say, sent, secrets, fetch };
+  return { ...h, ctx, say, sent, secrets, fetch, restarts };
 }
 const paired = async (t: ReturnType<typeof setup>) => { await t.say(`/start ${CODE}`); return t; };
 const text = (r: Reply[]) => r.map((x) => x.text ?? '').join('\n');
@@ -58,6 +59,32 @@ describe('привязка', () => {
     expect(await t.say(`/start ${CODE}`, STRANGER)).toEqual([]);
     expect(await handleCallback(t.ctx, STRANGER, 'lead:dismiss:1')).toEqual([]);
     expect(t.settings().telegram.ownerId).toBe(OWNER);
+  });
+});
+
+describe('обновление', () => {
+  it('/update перезапускает только по команде владельца', async () => {
+    const t = await paired(setup());
+    expect(await t.say('/update', STRANGER)).toEqual([]);
+    expect(t.restarts.n).toBe(0);
+    expect(text(await t.say('/update'))).toMatch(/Перезапускаюсь/);
+    expect(t.restarts.n).toBe(1);
+  });
+  it('до привязки /update не работает', async () => {
+    const t = setup();
+    expect(await t.say('/update')).toEqual([]);
+    expect(t.restarts.n).toBe(0);
+  });
+});
+
+describe('конфиг', () => {
+  it('код привязки проверяется', async () => {
+    const { loadConfig } = await import('../src/config.js');
+    const base = { TELEGRAM_BOT_TOKEN: '123456789:AAHfakefakefakefakefakefakefakefake1' };
+    expect(loadConfig({ ...base, PAIRING_CODE: 'MyCode12345' }).PAIRING_CODE).toBe('MyCode12345');
+    expect(() => loadConfig({ ...base, PAIRING_CODE: 'short' })).toThrow(/Код привязки/);
+    expect(() => loadConfig({ ...base, PAIRING_CODE: 'has space 123' })).toThrow();
+    expect(() => loadConfig({ TELEGRAM_BOT_TOKEN: 'bad' })).toThrow(/BotFather/);
   });
 });
 

@@ -35,6 +35,7 @@ export interface BotCtx {
   send: (chatId: number, r: Reply) => Promise<void>;
   jobs: () => unknown[];
   state: { searching: boolean };
+  restart: () => void;
 }
 
 const KEY_ALIASES: Record<string, { name: SecretName; hint: string; check: (v: string) => string | null }> = {
@@ -59,6 +60,7 @@ export const HELP = [
   '/budget: расходы и лимиты',
   '/set: настройки (список: /set)',
   '/delete 12: удалить лид и данные о нём',
+  '/update: перезапуск и обновление до новой версии',
 ].join('\n');
 
 export async function handleText(c: BotCtx, chatId: number, rawText: string): Promise<Reply[]> {
@@ -88,6 +90,7 @@ export async function handleText(c: BotCtx, chatId: number, rawText: string): Pr
     case 'budget': return [{ text: budgetText(c) }];
     case 'set': return set(c, arg);
     case 'delete': return del(c, arg);
+    case 'update': c.restart(); return [{ text: 'Перезапускаюсь. Если бот работает как служба, он сам скачает новую версию. Подождите 1-3 минуты и отправьте /status.' }];
     default: return [{ text: 'Такой команды нет. /help' }];
   }
 }
