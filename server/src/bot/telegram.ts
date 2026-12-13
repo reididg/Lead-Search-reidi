@@ -1,9 +1,21 @@
-import { Bot, InlineKeyboard } from 'grammy';
+import { Bot, GrammyError, InlineKeyboard } from 'grammy';
 import type { BotCtx, Reply } from './core.js';
-import { handleCallback, handleText } from './core.js';
+import { handleCallback, handleText, home } from './menu.js';
 
-/** Тонкий адаптер: вся логика в core.ts. Здесь только отправка и приём. */
-export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) => BotCtx, log: (m: string) => void = console.log, apiRoot?: string) {
+export interface TelegramOpts {
+  /** Адрес папки с картинками меню (https://.../assets/menu). Без него меню работает без картинок. */
+  assetBase?: string;
+  /** Меняется при обновлении картинок, чтобы Telegram не показывал старые из кэша. */
+  assetVersion?: string;
+}
+
+const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/**
+ * Тонкий адаптер Telegram. Чат устроен так: одно сообщение-меню (панель), которое бот редактирует,
+ * и отдельные уведомления о новых лидах. Всё остальное (ответы, ввод, ключи) бот удаляет из чата.
+ */
+export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) => BotCtx, log: (m: string) => void = console.log, apiRoot?: string, opts: TelegramOpts = {}) {
   const bot = new Bot(token, apiRoot ? { client: { apiRoot } } : undefined);
 
   const toKeyboard = (r: Reply) => {
@@ -13,37 +25,112 @@ export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) =
     return kb;
   };
 
+  const imageUrl = (name?: string) => (name && opts.assetBase ? `${opts.assetBase}/${name}.png?v=${opts.assetVersion ?? '1'}` : undefined);
+  const preview = (r: Reply) => {
+    const url = imageUrl(r.image);
+    return url ? { url, prefer_large_media: true, show_above_text: true } : { is_disabled: true };
+  };
+  const clip = (t: string) => (t.length > 4000 ? `${t.slice(0, 3990)}…` : t);
+
+  /** Если Telegram не принял разметку, повторяем простым текстом, чтобы меню не пропало из-за одного символа. */
+  async function withPlainFallback<T>(fn: (plain: boolean) => Promise<T>): Promise<T> {
+    try {
+      return await fn(false);
+    } catch (e) {
+      if (e instanceof GrammyError && /can't parse entities/i.test(e.description)) return fn(true);
+      throw e;
+    }
+  }
+
+  // Уведомления о лидах: отдельные сообщения без картинки.
   const send: BotCtx['send'] = async (chatId, r) => {
     if (!r.text) return;
-    await bot.api.sendMessage(chatId, r.text.slice(0, 4000), {
-      parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: toKeyboard(r), disable_notification: r.silent,
-    });
+    await withPlainFallback((plain) => bot.api.sendMessage(chatId, plain ? stripTags(clip(r.text!)) : clip(r.text!), {
+      ...(plain ? {} : { parse_mode: 'HTML' as const }), link_preview_options: { is_disabled: true }, reply_markup: toKeyboard(r), disable_notification: r.silent,
+    }));
   };
 
   const ctx = buildCtx(send);
+  const owner = () => ctx.settings().telegram.ownerId;
+  const panelId = () => ctx.settings().telegram.panelId;
+
+  async function sendPanel(chatId: number, r: Reply): Promise<void> {
+    const old = panelId();
+    const m = await withPlainFallback((plain) => bot.api.sendMessage(chatId, plain ? stripTags(clip(r.text ?? '')) : clip(r.text ?? ''), {
+      ...(plain ? {} : { parse_mode: 'HTML' as const }), link_preview_options: preview(r), reply_markup: toKeyboard(r), disable_notification: true,
+    }));
+    ctx.update({ telegram: { panelId: m.message_id } });
+    if (old && old !== m.message_id) await bot.api.deleteMessage(chatId, old).catch(() => {});
+  }
+
+  async function editPanel(chatId: number, messageId: number, r: Reply): Promise<void> {
+    try {
+      await withPlainFallback((plain) => bot.api.editMessageText(chatId, messageId, plain ? stripTags(clip(r.text ?? '')) : clip(r.text ?? ''), {
+        ...(plain ? {} : { parse_mode: 'HTML' as const }), link_preview_options: preview(r), reply_markup: toKeyboard(r),
+      }));
+    } catch (e) {
+      if (e instanceof GrammyError && /message is not modified/i.test(e.description)) return;
+      // Сообщение удалено или слишком старое: просто создаём меню заново.
+      if (e instanceof GrammyError) { await sendPanel(chatId, r); return; }
+      throw e;
+    }
+  }
+
+  /** Показать экран в меню. origin: сообщение, с которого пришло нажатие; если это не само меню (например уведомление), меню переносится вниз. */
+  async function showPanel(chatId: number, r: Reply, origin?: number): Promise<void> {
+    if (!r.text) return;
+    const cur = panelId();
+    if (origin !== undefined && origin !== cur) {
+      await sendPanel(chatId, r);
+      await bot.api.deleteMessage(chatId, origin).catch(() => {});
+    } else if (cur) await editPanel(chatId, cur, r);
+    else await sendPanel(chatId, r);
+  }
 
   bot.on('message:text', async (m) => {
-    const chatId = m.chat.id;
     if (m.chat.type !== 'private') return;
+    const chatId = m.chat.id;
     const replies = await handleText(ctx, chatId, m.message.text);
-    for (const r of replies) {
-      if (r.deleteIncoming) await m.api.deleteMessage(chatId, m.message.message_id).catch(() => log('Не удалось удалить сообщение с ключом, удалите вручную'));
-      await send(chatId, r);
+    if (chatId === owner()) {
+      // Чат остаётся чистым: сообщение владельца (там мог быть ключ) удаляем, ответ показываем в меню.
+      await m.api.deleteMessage(chatId, m.message.message_id).catch(() => log('Не удалось удалить сообщение владельца, удалите вручную'));
+      for (const r of replies) await showPanel(chatId, r);
+    } else {
+      for (const r of replies) if (r.text) await bot.api.sendMessage(chatId, stripTags(r.text));
     }
+  });
+
+  bot.on('message', async (m) => {
+    // Фото, файлы и прочее от владельца в чате не нужны.
+    if (m.chat.type === 'private' && m.chat.id === owner()) await m.api.deleteMessage(m.chat.id, m.message.message_id).catch(() => {});
   });
 
   bot.on('callback_query:data', async (q) => {
     const chatId = q.from.id;
-    const replies = await handleCallback(ctx, chatId, q.callbackQuery.data);
-    const toast = replies.find((r) => r.toast)?.toast;
-    await q.answerCallbackQuery(toast ? { text: toast } : undefined).catch(() => {});
-    for (const r of replies) {
-      if (r.clearButtons) await q.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
-      if (r.edit && r.text) await q.editMessageText(r.text, { parse_mode: 'HTML', reply_markup: toKeyboard(r) }).catch(() => {});
-      else if (r.text) await send(chatId, r);
+    if (chatId !== owner()) { await q.answerCallbackQuery().catch(() => {}); return; }
+    let origin = q.callbackQuery.message?.message_id;
+    let answered = false;
+    const answer = async (text?: string) => { if (!answered) { answered = true; await q.answerCallbackQuery(text ? { text } : undefined).catch(() => {}); } };
+    // Долгие действия (поиск, письмо): снимаем «часики» с кнопки, не дожидаясь конца.
+    const timer = setTimeout(() => void answer(), 1500);
+    try {
+      const show = async (r: Reply) => { await showPanel(chatId, r, origin); origin = panelId() ?? undefined; };
+      const replies = await handleCallback(ctx, chatId, q.callbackQuery.data, show);
+      clearTimeout(timer);
+      await answer(replies.find((r) => r.toast)?.toast);
+      for (const r of replies) if (r.text) await show(r);
+    } catch (e) {
+      clearTimeout(timer);
+      await answer('Ошибка, попробуйте ещё раз');
+      throw e;
     }
   });
 
   bot.catch((e) => log(`Ошибка бота: ${e.error instanceof Error ? e.error.message : String(e.error)}`));
-  return { bot, send, ctx };
+
+  return {
+    bot, send, ctx, showPanel,
+    /** Показать главное меню в существующем сообщении (или создать новое). */
+    showHome: (chatId: number) => showPanel(chatId, home(ctx)),
+  };
 }

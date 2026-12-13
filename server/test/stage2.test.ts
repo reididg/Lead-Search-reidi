@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeDb, fakeFetch, jsonResponse } from './helpers.js';
 import { analyzeHtml, analyzeSite, extractEmails, extractRegcodes, getAnalysis, isPublicUrl, pickEmail } from '../src/analyze.js';
@@ -9,9 +6,7 @@ import { composeFinal, hasBadDash, stripDashes, generateLetter, latestLetter } f
 import { buildMime, saveDraft, type ImapLike } from '../src/mail.js';
 import { ingest, getLead, listLeads } from '../src/leads.js';
 import { analyzeBatch, analyzeLead } from '../src/pipeline.js';
-import { handleCallback, handleText, type BotCtx, type Reply } from '../src/bot/core.js';
-import { SecretStore } from '../src/secrets.js';
-import { FailLimiter } from '../src/limiter.js';
+import { setupBot, paired, text, screen, OWNER, GEM } from './botharness.js';
 import { createBackup, restoreFrom } from '../src/backup.js';
 import { openDb } from '../src/db.js';
 import type { Candidate } from '../src/sources/types.js';
@@ -187,29 +182,23 @@ describe('Gmail-черновик', () => {
 });
 
 describe('конвейер и бот', () => {
-  const OWNER = 111, CODE = 'ABCD1234';
-  function setup(web?: string) {
-    const h = makeDb();
-    const secrets = new SecretStore(h.db, path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'st2-')), 'k'));
+  const REG = { success: true, result: { records: [{ name: 'SIA "KAFE"', name_in_quotes: 'KAFE', type: 'SIA', regcode: 40003123456, terminated: null }] } };
+  const GEMINI = { candidates: [{ content: { parts: [{ text: JSON.stringify({ subject: 'Mājaslapa', body: 'Labdien! Pamanīju, ka jums nav mājaslapas. Vai vēlaties redzēt piemērus? Varu izveidot vienkāršu un modernu lapu, kas palīdzēs klientiem jūs atrast.' }) }] } }] };
+  function setup(web?: string, registry: unknown = REG) {
     const i = { appended: [] as { path: string; content: string }[] };
-    const fetch = fakeFetch((url) => {
-      if (url.includes('datastore_search')) return jsonResponse({ success: true, result: { records: [{ name: 'SIA "KAFE"', name_in_quotes: 'KAFE', type: 'SIA', regcode: 40003123456, terminated: null }] } });
-      if (url.includes('generativelanguage')) return jsonResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({ subject: 'Mājaslapa', body: 'Labdien! Pamanīju, ka jums nav mājaslapas. Vai vēlaties redzēt piemērus? Varu izveidot vienkāršu un modernu lapu, kas palīdzēs klientiem jūs atrast.' }) }] } }] });
+    const t = setupBot((url) => {
+      if (url.includes('datastore_search')) return jsonResponse(registry);
+      if (url.includes('generativelanguage')) return jsonResponse(GEMINI);
       return jsonResponse({}, 404);
-    });
-    const ctx: BotCtx = {
-      db: h.db, settings: h.settings, update: h.update, secrets, budget: h.budget, fetch,
+    }, {
       pageFetch: async (u) => ({ status: 200, finalUrl: u, html: OLD_SITE, ms: 300 }),
       imap: () => ({ connect: async () => {}, list: async () => [{ path: '[Gmail]/Drafts', specialUse: '\\Drafts' }], append: async (p, c) => { i.appended.push({ path: p, content: c.toString('utf8') }); }, logout: async () => {} }),
-      pairing: { code: CODE, limiter: new FailLimiter() }, send: async () => {}, jobs: () => [], state: { searching: false }, restart: () => {}, runSearch: async () => ({ scans: 0, created: 0, merged: 0, duplicates: 0, warnings: [] }),
-    };
-    const say = (t: string) => handleText(ctx, OWNER, t);
-    const cb = (d: string) => handleCallback(ctx, OWNER, d);
-    const r = ingest(h.db, cand({ ref: 'node/1', name: 'Kafe', website: web, email: web ? undefined : 'info@kafe.lv' }), NOW);
-    return { ...h, ctx, say, cb, secrets, i, id: (r as { id: number }).id };
+    });
+    const r = ingest(t.db, cand({ ref: 'node/1', name: 'Kafe', website: web, email: web ? undefined : 'info@kafe.lv' }), NOW);
+    return { ...t, i, id: (r as { id: number }).id };
   }
-  const txt = (r: Reply[]) => r.map((x) => x.text ?? x.toast ?? '').join('\n');
-  const pair = async (t: ReturnType<typeof setup>) => { await t.say(`/start ${CODE}`); t.update({ portfolioUrl: 'https://example.com/work' }); };
+  const keys = (t: ReturnType<typeof setup>) => { t.secrets.set('gemini_api_key', GEM); t.secrets.set('gmail_address', 'me@gmail.com'); t.secrets.set('gmail_app_password', 'abcdabcdabcdabcd'); };
+  const pair = async (t: ReturnType<typeof setup>) => { await paired(t); t.update({ portfolioUrl: 'https://example.com/work' }); };
 
   it('сайт: анализ, почта и юрлицо берутся с сайта и из реестра', async () => {
     const t = setup('https://kafe.lv');
@@ -231,68 +220,78 @@ describe('конвейер и бот', () => {
   it('сбой одного сайта не останавливает остальных и не повторяется бесконечно', async () => {
     const t = setup('https://kafe.lv');
     ingest(t.db, cand({ ref: 'node/2', name: 'Cits', website: 'https://cits.lv' }), NOW);
-    const seen: string[] = [];
-    await analyzeBatch({ db: t.db, pageFetch: async (u) => { if (u.includes('kafe')) throw new Error('boom'); return { status: 200, finalUrl: u, html: OLD_SITE, ms: 1 }; }, fetch: t.ctx.fetch, settings: t.settings }, 5, async (o) => { seen.push(o.lead.name ?? ''); });
-    expect(seen.length).toBeGreaterThanOrEqual(0);
+    await analyzeBatch({ db: t.db, pageFetch: async (u) => { if (u.includes('kafe')) throw new Error('boom'); return { status: 200, finalUrl: u, html: OLD_SITE, ms: 1 }; }, fetch: t.ctx.fetch, settings: t.settings }, 5, async () => {});
     expect(getAnalysis(t.db, t.id)).toBeDefined();
     expect(getAnalysis(t.db, t.id + 1)).toBeDefined();
   });
   it('письмо без ключа Gemini: понятная подсказка', async () => {
     const t = setup(); await pair(t);
-    expect(txt(await t.say(`/letter ${t.id}`))).toMatch(/ключ Gemini/);
+    expect(screen(await t.cb(`lt:${t.id}`)).text).toMatch(/ключ Gemini/);
   });
   it('поток: письмо, юрлицо по реестру, черновик, статусы', async () => {
-    const t = setup(); await pair(t);
-    t.secrets.set('gemini_api_key', 'AIza' + 'x'.repeat(35)); t.secrets.set('gmail_address', 'me@gmail.com'); t.secrets.set('gmail_app_password', 'abcdabcdabcdabcd');
-    const r = await t.say(`/letter ${t.id}`);
-    expect(r[0]!.text).toContain('Ar cieņu');
-    expect(r[0]!.text).toContain('юрлицо (по реестру)');
+    const t = setup(); await pair(t); keys(t);
+    const r = screen(await t.cb(`lt:${t.id}`));
+    expect(r.image).toBe('letter');
+    expect(r.text).toContain('Ar cieņu');
+    expect(r.text).toContain('юрлицо (по реестру)');
     expect(getLead(t.db, t.id)!.legal_state).toBe('entity');
-    const d = await t.cb(`lead:draft:${t.id}`);
-    expect(txt(d)).toMatch(/Черновик создан|лежит в Gmail/);
+    const d = await t.cb(`dr:${t.id}`);
+    expect(text(d)).toMatch(/Черновик создан|лежит в Gmail/);
     expect(t.i.appended).toHaveLength(1);
     expect(t.i.appended[0]!.path).toBe('[Gmail]/Drafts');
     expect(getLead(t.db, t.id)!.status).toBe('draft');
-    expect(txt(await t.cb(`lead:draft:${t.id}`))).toMatch(/уже создан/);
+    expect(text(await t.cb(`dr:${t.id}`))).toMatch(/уже создан/);
     expect(t.i.appended).toHaveLength(1);
-    await t.cb(`lead:st:${t.id}:declined`);
+    await t.cb(`st:${t.id}:declined`);
     expect(getLead(t.db, t.id)!.status).toBe('declined');
-    expect(txt(await t.say(`/letter ${t.id}`))).toMatch(/отказалась/);
+    expect(text(await t.cb(`lt:${t.id}`))).toMatch(/отказалась/);
+  });
+  it('повторное открытие письма не генерирует его заново', async () => {
+    const t = setup(); await pair(t); keys(t);
+    await t.cb(`lt:${t.id}`);
+    const calls = t.fetch.calls.filter((c) => c.url.includes('generativelanguage')).length;
+    await t.cb(`lt:${t.id}`);
+    expect(t.fetch.calls.filter((c) => c.url.includes('generativelanguage')).length).toBe(calls);
+    await t.cb(`lt:${t.id}:ru`);
+    expect(t.fetch.calls.filter((c) => c.url.includes('generativelanguage')).length).toBe(calls + 1);
   });
   it('юрлицо не подтверждено: черновик не создаётся, пока вы не подтвердите', async () => {
-    const t = setup(); await pair(t);
-    t.ctx.fetch = fakeFetch((url) => (url.includes('generativelanguage') ? jsonResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({ subject: 'S', body: 'Labdien! '.repeat(10) }) }] } }] }) : jsonResponse({ success: true, result: { records: [] } })));
-    t.secrets.set('gemini_api_key', 'AIza' + 'x'.repeat(35)); t.secrets.set('gmail_address', 'me@gmail.com'); t.secrets.set('gmail_app_password', 'abcdabcdabcdabcd');
-    await t.say(`/letter ${t.id}`);
-    expect(txt(await t.cb(`lead:draft:${t.id}`))).toMatch(/не подтверждено/);
+    const t = setup(undefined, { success: true, result: { records: [] } }); await pair(t); keys(t);
+    await t.cb(`lt:${t.id}`);
+    expect(text(await t.cb(`dr:${t.id}`))).toMatch(/не подтверждено/);
     expect(t.i.appended).toHaveLength(0);
-    await t.say(`/legal ${t.id} yes`);
-    expect(txt(await t.cb(`lead:draft:${t.id}`))).toMatch(/лежит в Gmail/);
+    await t.cb(`lg:${t.id}:y`);
+    expect(text(await t.cb(`dr:${t.id}`))).toMatch(/лежит в Gmail/);
     expect(t.i.appended).toHaveLength(1);
   });
-  it('физлицо (IK, /legal no): письмо не создаётся', async () => {
-    const t = setup(); await pair(t);
-    t.secrets.set('gemini_api_key', 'AIza' + 'x'.repeat(35)); t.secrets.set('gmail_address', 'me@gmail.com'); t.secrets.set('gmail_app_password', 'abcdabcdabcdabcd');
-    await t.say(`/letter ${t.id}`);
-    await t.say(`/legal ${t.id} no`);
-    expect(txt(await t.cb(`lead:draft:${t.id}`))).toMatch(/не юрлицо/);
+  it('физлицо (IK, «Это не юрлицо»): письмо не создаётся', async () => {
+    const t = setup(); await pair(t); keys(t);
+    await t.cb(`lt:${t.id}`);
+    await t.cb(`lg:${t.id}:n`);
+    expect(text(await t.cb(`dr:${t.id}`))).toMatch(/не юрлицо/);
     expect(t.i.appended).toHaveLength(0);
   });
   it('правка письма: тире вычищаются, адрес проверяется', async () => {
     const t = setup(); await pair(t);
-    t.secrets.set('gemini_api_key', 'AIza' + 'x'.repeat(35));
-    await t.say(`/letter ${t.id}`);
-    const r = await t.say(`/subject ${t.id} Jauna — tēma`);
-    expect(r[0]!.text).toContain('Jauna, tēma');
-    expect(txt(await t.say(`/email ${t.id} не-адрес`))).toMatch(/неправильно/);
-    expect(txt(await t.say(`/email ${t.id} Boss@Kafe.lv`))).toMatch(/сохранён/);
+    t.secrets.set('gemini_api_key', GEM);
+    await t.cb(`lt:${t.id}`);
+    await t.cb(`ed:${t.id}:s`);
+    expect(screen(await t.say('Jauna — tēma')).text).toContain('Jauna, tēma');
+    await t.cb(`ed:${t.id}:b`);
+    expect(latestLetter(t.db, t.id)!.body).not.toContain('—');
+    await t.say('Labdien — hei!');
+    expect(latestLetter(t.db, t.id)!.body).toContain('Labdien, hei!');
+    await t.cb(`em:${t.id}`);
+    expect(text(await t.say('не-адрес'))).toMatch(/неправильно/);
+    expect(t.ctx.pending.has(OWNER)).toBe(true);
+    expect(text(await t.say('Boss@Kafe.lv'))).toMatch(/сохранён/);
     expect(getLead(t.db, t.id)!.email).toBe('boss@kafe.lv');
   });
   it('резервная копия переносит анализ и письма', async () => {
     const t = setup('https://kafe.lv'); await pair(t);
     await analyzeLead({ db: t.db, pageFetch: t.ctx.pageFetch, fetch: t.ctx.fetch, settings: t.settings }, getLead(t.db, t.id)!);
-    t.secrets.set('gemini_api_key', 'AIza' + 'x'.repeat(35));
-    await t.say(`/letter ${t.id}`);
+    t.secrets.set('gemini_api_key', GEM);
+    await t.cb(`lt:${t.id}`);
     const buf = await createBackup(t.db);
     const fresh = openDb(':memory:');
     restoreFrom(fresh, buf);

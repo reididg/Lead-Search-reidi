@@ -42,17 +42,28 @@ export function leadText(l: Lead, v: LeadView, a?: StoredAnalysis): string {
   return lines.join('\n');
 }
 
-/** scope: 'n' или 'a' означает, что карточка показана при листании: после действия бот переходит к следующему лиду. */
-export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp'>, scope?: 'n' | 'a') {
-  const sfx = scope ? `:${scope}` : '';
-  const rows: { text: string; data?: string; url?: string }[][] = [];
+export interface Btn { text: string; data?: string; url?: string }
+export const MENU_BTN: Btn = { text: '‹ Меню', data: 'h' };
+
+export const navButtons = (sc: 'n' | 'a', id: number): Btn[] => [
+  { text: '◀ Новее', data: `nv:${sc}:newer:${id}` },
+  { text: 'Старее ▶', data: `nv:${sc}:older:${id}` },
+];
+
+/** Кнопки под карточкой лида внутри меню. sc: 'n' листаем новые, 'a' листаем все. */
+export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'web_state'>, sc: 'n' | 'a'): Btn[][] {
+  const rows: Btn[][] = [navButtons(sc, l.id)];
   if (l.whatsapp) rows.push([{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
-  rows.push([{ text: 'Составить письмо', data: `lead:letter:${l.id}` }]);
-  rows.push([{ text: 'Отложить', data: `lead:snooze:${l.id}${sfx}` }, { text: 'Отклонить', data: `lead:dismiss:${l.id}${sfx}` }]);
+  rows.push([{ text: 'Составить письмо', data: `lt:${l.id}` }]);
+  if (l.web_state === 'site') rows.push([{ text: 'Проверить сайт заново', data: `an:${l.id}` }]);
+  rows.push([{ text: 'Отложить', data: `sn:${l.id}:${sc}` }, { text: 'Отклонить', data: `dm:${l.id}:${sc}` }]);
+  rows.push([{ text: 'Удалить данные', data: `rm:${l.id}` }, MENU_BTN]);
   return rows;
 }
 
-export const navButtons = (scope: 'n' | 'a', id: number) => [
-  { text: '◀ Новее', data: `nav:${scope}:newer:${id}` },
-  { text: 'Старее ▶', data: `nav:${scope}:older:${id}` },
-];
+/** Уведомление о новом лиде: единственное, что бот присылает в чат помимо меню. */
+export function notifyButtons(l: Pick<Lead, 'id' | 'whatsapp'>): Btn[][] {
+  const rows: Btn[][] = [[{ text: 'Открыть в меню', data: `ld:${l.id}:n` }]];
+  if (l.whatsapp) rows.push([{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
+  return rows;
+}

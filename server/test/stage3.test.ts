@@ -1,15 +1,11 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeDb, fakeFetch, jsonResponse } from './helpers.js';
 import { deriveWa, latvianMobile, waFromLink, waFromPage, formatPhone } from '../src/contact.js';
 import { browseCount, browseFirst, browseNeighbor, browsePosition, ensureContacts, getLead, ingest, isContactable, listLeads } from '../src/leads.js';
 import { runSearch } from '../src/search.js';
 import { analyzeLead } from '../src/pipeline.js';
-import { handleCallback, handleText, type BotCtx } from '../src/bot/core.js';
-import { SecretStore } from '../src/secrets.js';
-import { FailLimiter } from '../src/limiter.js';
+import { setupBot, dataOf, screen, OWNER } from './botharness.js';
+import type { Reply } from '../src/bot/core.js';
 import type { Candidate } from '../src/sources/types.js';
 
 const NOW = new Date('2026-12-13T10:00:00Z');
@@ -114,82 +110,68 @@ describe('фильтр по контактам', () => {
 });
 
 describe('листание лидов кнопками', () => {
-  const OWNER = 111, CODE = 'ABCD1234';
   function setup(n = 3) {
-    const h = makeDb();
-    const secrets = new SecretStore(h.db, path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'st3-')), 'k'));
-    const ctx: BotCtx = {
-      db: h.db, settings: h.settings, update: h.update, secrets, budget: h.budget, fetch: fakeFetch(() => jsonResponse({}, 404)),
-      pageFetch: async () => { throw new Error('x'); }, imap: () => { throw new Error('x'); },
-      pairing: { code: CODE, limiter: new FailLimiter() }, send: async () => {}, jobs: () => [], state: { searching: false }, restart: () => {},
-      runSearch: async () => ({ scans: 0, created: 0, merged: 0, duplicates: 0, warnings: [] }),
-    };
-    h.update({ telegram: { ownerId: OWNER } });
-    const ids = Array.from({ length: n }, (_, i) => (ingest(h.db, cand({ ref: `node/${i + 1}`, name: `Lead ${i + 1}`, email: `l${i + 1}@x.lv`, phone: i === 0 ? '+371 26123456' : undefined }), NOW) as { id: number }).id);
-    return { ...h, ctx, ids, say: (t: string) => handleText(ctx, OWNER, t), cb: (d: string) => handleCallback(ctx, OWNER, d) };
+    const t = setupBot(() => jsonResponse({}, 404));
+    t.update({ telegram: { ownerId: OWNER } });
+    const ids = Array.from({ length: n }, (_, i) => (ingest(t.db, cand({ ref: `node/${i + 1}`, name: `Lead ${i + 1}`, email: `l${i + 1}@x.lv`, phone: i === 0 ? '+371 26123456' : undefined }), NOW) as { id: number }).id);
+    return { ...t, ids };
   }
-  const data = (r: { buttons?: { data?: string }[][] }) => (r.buttons ?? []).flat().map((b) => b.data).filter(Boolean) as string[];
+  const nav = (r: Reply, dir: string, sc = 'n') => dataOf(r).find((d) => d.startsWith(`nv:${sc}:${dir}`))!;
 
-  it('/leads показывает одну карточку с двумя кнопками и счётчиком, а не все сразу', async () => {
+  it('«Новые лиды» показывает одну карточку с двумя кнопками и счётчиком, а не все сразу', async () => {
     const t = setup(5);
-    const r = await t.say('/leads');
+    const r = await t.cb('l:n');
     expect(r).toHaveLength(1);
     expect(r[0]!.text).toContain('Lead 5');
     expect(r[0]!.text).toContain('Лид 1 из 5');
-    const nav = r[0]!.buttons![0]!;
-    expect(nav).toHaveLength(2);
-    expect(nav.map((b) => b.text)).toEqual(['◀ Новее', 'Старее ▶']);
+    expect(r[0]!.image).toBe('leads');
+    expect(r[0]!.buttons![0]!.map((b) => b.text)).toEqual(['◀ Новее', 'Старее ▶']);
   });
-  it('кнопки листают, редактируя то же сообщение; на краях подсказка', async () => {
+  it('кнопки листают, на краях подсказка', async () => {
     const t = setup(3);
-    const first = (await t.say('/leads'))[0]!;
-    const older = data(first).find((d) => d.startsWith('nav:n:older'))!;
-    const r2 = await t.cb(older);
-    expect(r2[0]).toMatchObject({ edit: true });
-    expect(r2[0]!.text).toContain('Lead 2');
-    expect(r2[0]!.text).toContain('Лид 2 из 3');
-    const r3 = await t.cb(data(r2[0]!).find((d) => d.startsWith('nav:n:older'))!);
-    expect(r3[0]!.text).toContain('Lead 1');
-    expect((await t.cb(data(r3[0]!).find((d) => d.startsWith('nav:n:older'))!))[0]).toEqual({ toast: 'Это самый старый лид' });
-    expect((await t.cb(data(first).find((d) => d.startsWith('nav:n:newer'))!))[0]).toEqual({ toast: 'Это самый новый лид' });
-    const back = await t.cb(data(r3[0]!).find((d) => d.startsWith('nav:n:newer'))!);
-    expect(back[0]!.text).toContain('Lead 2');
+    const first = screen(await t.cb('l:n'));
+    const r2 = screen(await t.cb(nav(first, 'older')));
+    expect(r2.text).toContain('Lead 2');
+    expect(r2.text).toContain('Лид 2 из 3');
+    const r3 = screen(await t.cb(nav(r2, 'older')));
+    expect(r3.text).toContain('Lead 1');
+    expect(await t.cb(nav(r3, 'older'))).toEqual([{ toast: 'Это самый старый лид' }]);
+    expect(await t.cb(nav(first, 'newer'))).toEqual([{ toast: 'Это самый новый лид' }]);
+    expect(screen(await t.cb(nav(r3, 'newer'))).text).toContain('Lead 2');
   });
-  it('«Отложить» при листании сразу показывает следующий лид и убирает отложенный из списка новых', async () => {
+  it('«Отложить» сразу показывает следующий лид и убирает отложенный из списка новых', async () => {
     const t = setup(3);
-    const first = (await t.say('/leads'))[0]!;
-    const snooze = data(first).find((d) => d.startsWith('lead:snooze'))!;
-    const r = await t.cb(snooze);
+    const first = screen(await t.cb('l:n'));
+    const r = await t.cb(dataOf(first).find((d) => d.startsWith('sn:'))!);
     expect(r[0]).toEqual({ toast: 'Отложено' });
-    expect(r[1]).toMatchObject({ edit: true });
     expect(r[1]!.text).toContain('Lead 2');
     expect(r[1]!.text).toContain('Лид 1 из 2');
     expect(browseCount(t.db, 'new', 70)).toBe(2);
   });
   it('когда лидов не осталось, сообщение вместо пустой карточки', async () => {
     const t = setup(1);
-    const first = (await t.say('/leads'))[0]!;
-    const r = await t.cb(data(first).find((d) => d.startsWith('lead:dismiss'))!);
-    expect(r[1]!.text).toMatch(/Новых лидов с контактами нет/);
-    expect(await t.say('/leads')).toEqual([{ text: expect.stringMatching(/нет/) }]);
+    const first = screen(await t.cb('l:n'));
+    const r = await t.cb(dataOf(first).find((d) => d.startsWith('dm:'))!);
+    expect(screen(r).text).toMatch(/Новых лидов с контактами нет/);
+    expect(screen(await t.cb('l:n')).text).toMatch(/нет/);
   });
-  it('/all включает все статусы и показывает статус на карточке; /leads только новые', async () => {
+  it('«Все лиды» включает все статусы и показывает статус; «Новые» только новые', async () => {
     const t = setup(3);
     t.db.prepare("UPDATE leads SET status = 'sent' WHERE id = ?").run(t.ids[2]);
     t.db.prepare("UPDATE leads SET status = 'dismissed' WHERE id = ?").run(t.ids[1]);
-    const all = (await t.say('/all'))[0]!;
+    const all = screen(await t.cb('l:a'));
     expect(all.text).toContain('Лид 1 из 3');
     expect(all.text).toContain('Статус: письмо отправлено');
-    expect(data(all)[0]).toMatch(/^nav:a:newer:/);
-    expect((await t.say('/leads'))[0]!.text).toContain('Лид 1 из 1');
+    expect(nav(all, 'older', 'a')).toMatch(/^nv:a:older:/);
+    expect(screen(await t.cb('l:n')).text).toContain('Лид 1 из 1');
   });
   it('карточка с WhatsApp получает кнопку-ссылку', async () => {
     const t = setup(3);
-    const r = await t.cb(data((await t.say('/leads'))[0]!).filter((d) => d.startsWith('nav:n:older'))[0]!); // Lead 2
-    const r2 = await t.cb(data(r[0]!).filter((d) => d.startsWith('nav:n:older'))[0]!); // Lead 1: есть мобильный
-    const wa = (r2[0]!.buttons ?? []).flat().find((b) => b.url);
+    const r = screen(await t.cb(nav(screen(await t.cb('l:n')), 'older'))); // Lead 2
+    const r2 = screen(await t.cb(nav(r, 'older'))); // Lead 1: есть мобильный
+    const wa = (r2.buttons ?? []).flat().find((b) => b.url);
     expect(wa?.url).toBe('https://wa.me/37126123456');
-    expect(r2[0]!.text).toMatch(/WhatsApp: \+371 26 123 456, мобильный номер/);
+    expect(r2.text).toMatch(/WhatsApp: \+371 26 123 456, мобильный номер/);
   });
   it('соседи и позиции согласованы', () => {
     const t = setup(4);
@@ -201,6 +183,12 @@ describe('листание лидов кнопками', () => {
   });
   it('чужой чат кнопками листать не может', async () => {
     const t = setup(2);
-    expect(await handleCallback(t.ctx, 999, 'nav:a:older:2')).toEqual([]);
+    expect(await t.cb('nv:a:older:2', 999)).toEqual([]);
+  });
+  it('уведомление о новом лиде открывает карточку в меню', async () => {
+    const t = setup(2);
+    const r = screen(await t.cb(`ld:${t.ids[0]}:n`));
+    expect(r.text).toContain('Lead 1');
+    expect(dataOf(r)).toContain('h');
   });
 });

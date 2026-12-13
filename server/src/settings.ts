@@ -46,7 +46,7 @@ export const settingsSchema = z.object({
       categories: z.array(z.string()).max(30).default(['cafe', 'salon', 'autoservice', 'clinic']),
     })
     .prefault({}),
-  telegram: z.object({ ownerId: z.number().int().nullable().default(null) }).prefault({}),
+  telegram: z.object({ ownerId: z.number().int().nullable().default(null), panelId: z.number().int().nullable().default(null) }).prefault({}),
   ads: z.object({ maxAgeDays: z.number().int().min(1).max(90).default(14) }).prefault({}),
 });
 

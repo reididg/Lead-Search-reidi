@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
@@ -11,7 +12,7 @@ import { runSearch } from './search.js';
 import { syncTargets } from './targets.js';
 import { isQuietHours } from './quiet.js';
 import { createTelegram } from './bot/telegram.js';
-import { leadButtons, leadText, viewFromLead } from './bot/format.js';
+import { leadText, notifyButtons, viewFromLead } from './bot/format.js';
 import type { FetchFn } from './sources/types.js';
 import { createBackup, restoreFrom, stateHash } from './backup.js';
 import { downloadBackup, uploadBackup } from './bot/backup-telegram.js';
@@ -24,7 +25,19 @@ import { ensureContacts, isContactable, markNotified } from './leads.js';
 const config = loadConfig();
 process.env.TZ = config.TZ;
 // Лёгкий HTTP-ответ для внешнего пинга: он не даёт бесплатному серверу заснуть.
-const web = config.PORT ? http.createServer((_req, res) => { res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok'); }).listen(config.PORT, '0.0.0.0') : null;
+// Картинки меню: Telegram скачивает их отсюда, когда показывает меню. Отдаём только файлы из одной папки по белому списку имён.
+const assetDir = new URL('../assets/menu/', import.meta.url);
+const assets = new Map<string, Buffer>();
+try {
+  for (const f of fs.readdirSync(assetDir)) if (/^[a-z]+\.png$/.test(f)) assets.set(f, fs.readFileSync(new URL(f, assetDir)));
+} catch { /* без картинок меню работает текстом */ }
+const assetVersion = createHash('sha256').update(Buffer.concat([...assets.values()])).digest('hex').slice(0, 8);
+const web = config.PORT ? http.createServer((req, res) => {
+  const m = /^\/assets\/menu\/([a-z]+\.png)(?:\?.*)?$/.exec(req.url ?? '');
+  const img = m ? assets.get(m[1]!) : undefined;
+  if (img) { res.statusCode = 200; res.setHeader('content-type', 'image/png'); res.setHeader('cache-control', 'public, max-age=86400'); res.end(img); return; }
+  res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok');
+}).listen(config.PORT, '0.0.0.0') : null;
 const db = openDb(config.dbPath);
 const settings = () => getSettings(db);
 const secrets = new SecretStore(db, config.keyPath, config.ENCRYPTION_KEY);
@@ -45,6 +58,15 @@ if (settings().telegram.ownerId === null) {
 
 const state = { searching: false };
 const warned = new Map<string, string>();
+const notices: string[] = [];
+const pending = new Map<number, import('./bot/core.js').Pending>();
+/** Предупреждение попадает в меню (а не отдельным сообщением); одинаковое не чаще раза в сутки. */
+const notice = (text: string) => {
+  const day = new Date().toISOString().slice(0, 10);
+  if (warned.get(text) === day) return;
+  warned.set(text, day);
+  notices.push(`⚠ ${text}`);
+};
 const scheduler = new Scheduler(db, { info: (o, m) => log(`${m ?? ''} ${JSON.stringify(o)}`), error: (o, m) => log(`ОШИБКА ${m ?? ''} ${JSON.stringify(o)}`) });
 
 const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
@@ -58,25 +80,19 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
       const n = settings().notify;
       const silent = isQuietHours(new Date(), n.quietFrom, n.quietTo, config.TZ);
       const view = viewFromLead(lead, live.source === 'google' ? { name: live.name } : undefined);
-      await send(owner, { text: leadText(lead, view), buttons: leadButtons(lead), silent });
+      await send(owner, { text: leadText(lead, view), buttons: notifyButtons(lead), silent });
     },
-    warn: async (text: string) => {
-      const owner = settings().telegram.ownerId;
-      const day = new Date().toISOString().slice(0, 10);
-      if (owner === null || warned.get(text) === day) return;
-      warned.set(text, day);
-      await send(owner, { text: `⚠ ${text}` });
-    },
+    warn: async (text: string) => { notice(text); },
   });
   return {
     db, settings, update: (p) => updateSettings(db, p), secrets, budget, fetch: fetchFn, pageFetch, imap: realImap,
     pairing: { code: pairingCode, limiter: new FailLimiter() },
     runSearch: () => runSearch(searchDeps()),
-    send, jobs: () => scheduler.list(), state,
+    send, jobs: () => scheduler.list(), state, pending, notices,
     // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
     restart: () => { setTimeout(() => void shutdown('/update'), 2000); },
   };
-}, log, config.TELEGRAM_API_ROOT);
+}, log, config.TELEGRAM_API_ROOT, { assetBase: assets.size ? config.assetBase : undefined, assetVersion });
 
 scheduler.register({
   name: 'search', intervalSeconds: 6 * 3600,
@@ -85,10 +101,7 @@ scheduler.register({
     state.searching = true;
     try {
       const r = await tg.ctx.runSearch();
-      for (const w of r.warnings) {
-        const owner = settings().telegram.ownerId, day = new Date().toISOString().slice(0, 10);
-        if (owner !== null && warned.get(w) !== day) { warned.set(w, day); await tg.send(owner, { text: `⚠ ${w}` }); }
-      }
+      for (const w of r.warnings) notice(w);
       log(`Поиск: целей ${r.scans}, новых ${r.created}, дублей ${r.duplicates + r.merged}`);
     } finally {
       state.searching = false;
@@ -103,7 +116,7 @@ scheduler.register({
       const owner = settings().telegram.ownerId, nt = settings().notify;
       if (owner === null || lead.notified_at || lead.status !== 'new' || analysis.score < nt.leadScoreThreshold || !isContactable(lead)) return;
       const silent = isQuietHours(new Date(), nt.quietFrom, nt.quietTo, config.TZ);
-      await tg.send(owner, { text: leadText(lead, viewFromLead(lead), getAnalysis(db, lead.id)), buttons: leadButtons(lead), silent });
+      await tg.send(owner, { text: leadText(lead, viewFromLead(lead), getAnalysis(db, lead.id)), buttons: notifyButtons(lead), silent });
       markNotified(db, lead.id);
     });
     if (n) log(`Проверено сайтов: ${n}`);
@@ -124,7 +137,7 @@ async function doBackup(): Promise<void> {
   lastHash = h;
   if (!r.pinned && !pinWarned) {
     pinWarned = true;
-    await tg.send(owner, { text: '⚠ Не удалось закрепить резервную копию. Закрепите вручную сообщение с файлом leadhunter-backup.db, иначе после перезапуска данные не восстановятся.' });
+    notice('Не удалось закрепить резервную копию. Закрепите вручную сообщение с файлом leadhunter-backup.db, иначе после перезапуска данные не восстановятся.');
   }
 }
 
@@ -146,7 +159,7 @@ async function restoreOnStart(): Promise<void> {
       lastHash = stateHash(db);
       restored = true;
       log(`Данные восстановлены из копии: ${JSON.stringify(counts)}`);
-      await tg.send(owner, { text: `Я перезапускался. Данные восстановлены из резервной копии: лидов ${counts.leads ?? 0}, целей поиска ${counts.search_targets ?? 0}.`, silent: true });
+      notices.push(`Бот перезапускался. Данные восстановлены из резервной копии: лидов ${counts.leads ?? 0}, целей поиска ${counts.search_targets ?? 0}.`);
     }
   } catch (e) {
     log(`Не удалось восстановить данные: ${e instanceof Error ? e.message : String(e)}`);
@@ -157,11 +170,17 @@ async function restoreOnStart(): Promise<void> {
     updateSettings(db, { telegram: { ownerId: owner } });
     log(`Бот привязан к OWNER_CHAT_ID ${owner}`);
   }
-  if (!restored) {
-    await tg.send(owner, { text: 'Я перезапустился и не нашёл резервной копии, поэтому города, ключи и найденные лиды придётся добавить заново: /setup. Бот уже привязан к вам, /start не нужен.' }).catch((e) => log(`Не удалось написать владельцу: ${e instanceof Error ? e.message : e}`));
-  }
+  if (!restored) notices.push('Бот перезапустился и не нашёл резервной копии, поэтому города, ключи и найденные лиды придётся добавить заново. Бот уже привязан к вам.');
 }
 await restoreOnStart();
+// Меню показываем сразу после запуска: старое сообщение обновляется, а если его нет, создаётся новое.
+{
+  const owner = settings().telegram.ownerId;
+  if (owner !== null && (notices.length || settings().telegram.panelId === null)) {
+    await tg.showHome(owner).catch((e) => log(`Не удалось показать меню: ${e instanceof Error ? e.message : e}`));
+  }
+  await tg.bot.api.setMyCommands([{ command: 'menu', description: 'Открыть меню' }]).catch(() => {});
+}
 
 scheduler.register({ name: 'backup', intervalSeconds: 300, run: () => doBackup() });
 scheduler.start();

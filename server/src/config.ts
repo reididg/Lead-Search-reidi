@@ -19,9 +19,12 @@ const schema = z.object({
   /** Свой сервер Overpass (через запятую). По умолчанию публичные зеркала. */
   OVERPASS_ENDPOINTS: z.string().optional(),
   TELEGRAM_API_ROOT: z.string().url().optional(),
+  /** Публичный адрес сервиса: по нему Telegram скачивает картинки меню. Render задаёт RENDER_EXTERNAL_URL сам. */
+  PUBLIC_URL: z.string().url().optional(),
+  RENDER_EXTERNAL_URL: z.string().url().optional(),
 });
 
-export type Config = z.infer<typeof schema> & { dbPath: string; keyPath: string };
+export type Config = z.infer<typeof schema> & { dbPath: string; keyPath: string; assetBase?: string };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.safeParse(env);
@@ -30,5 +33,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Ошибка настроек (.env):\n${lines.join('\n')}`);
   }
   const c = parsed.data;
-  return { ...c, dbPath: path.resolve(c.DATA_DIR, 'leadhunter.db'), keyPath: path.resolve(c.DATA_DIR, 'secret.key') };
+  const base = (c.PUBLIC_URL ?? c.RENDER_EXTERNAL_URL)?.replace(/\/+$/, '');
+  return { ...c, dbPath: path.resolve(c.DATA_DIR, 'leadhunter.db'), keyPath: path.resolve(c.DATA_DIR, 'secret.key'), assetBase: base ? `${base}/assets/menu` : undefined };
 }

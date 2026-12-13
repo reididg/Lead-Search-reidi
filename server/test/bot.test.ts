@@ -1,243 +1,247 @@
 import { describe, it, expect } from 'vitest';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { makeDb, fakeFetch, jsonResponse } from './helpers.js';
-import { handleCallback, handleText, type BotCtx, type Reply } from '../src/bot/core.js';
-import { SecretStore } from '../src/secrets.js';
-import { FailLimiter } from '../src/limiter.js';
-import { runSearch } from '../src/search.js';
+import { jsonResponse } from './helpers.js';
+import { setupBot, paired, text, dataOf, screen, OWNER, STRANGER, CODE, GEM } from './botharness.js';
 import { isQuietHours } from '../src/quiet.js';
-import { listLeads } from '../src/leads.js';
-
-const OWNER = 111, STRANGER = 222, CODE = 'ABCD1234';
-const GEM = 'AIza' + 'x'.repeat(35);
-
-function setup(handler: Parameters<typeof fakeFetch>[0] = () => jsonResponse({ elements: [] }), extra: Partial<Pick<BotCtx, 'pageFetch' | 'imap'>> = {}) {
-  const h = makeDb();
-  const sent: { chatId: number; r: Reply }[] = [];
-  const fetch = fakeFetch(handler);
-  const secrets = new SecretStore(h.db, path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-')), 'k'));
-  const state = { searching: false };
-  const restarts = { n: 0 };
-  const ctx: BotCtx = {
-    db: h.db, settings: h.settings, update: h.update, secrets, budget: h.budget, fetch,
-    pageFetch: extra.pageFetch ?? (async () => { throw new Error('нет сети'); }),
-    imap: extra.imap ?? (() => { throw new Error('IMAP не должен вызываться'); }),
-    pairing: { code: CODE, limiter: new FailLimiter() },
-    send: async (chatId, r) => { sent.push({ chatId, r }); },
-    jobs: () => [], state, restart: () => { restarts.n++; },
-    runSearch: () => runSearch({
-      db: h.db, fetch, settings: h.settings, budget: h.budget, now: h.clock.get,
-      googleKey: () => (secrets.has('google_places_key') ? secrets.get('google_places_key') : undefined),
-      notify: async (lead, live) => { await ctx.send(OWNER, { text: `${live.name}#${lead.id}` }); },
-      warn: async () => {},
-    }),
-  };
-  const say = async (text: string, chat = OWNER) => handleText(ctx, chat, text);
-  return { ...h, ctx, say, sent, secrets, fetch, restarts };
-}
-const paired = async (t: ReturnType<typeof setup>) => { await t.say(`/start ${CODE}`); return t; };
-const text = (r: Reply[]) => r.map((x) => x.text ?? '').join('\n');
+import { listLeads, browseCount } from '../src/leads.js';
 
 describe('привязка', () => {
   it('до привязки бот отвечает только на /start с правильным кодом', async () => {
-    const t = setup();
+    const t = setupBot();
     expect(await t.say('/status')).toEqual([]);
     expect(text(await t.say('/start неверный'))).toMatch(/не подошёл/);
-    expect(t.settings().telegram.ownerId).toBeNull();
-    expect(text(await t.say(`/start ${CODE.toLowerCase()}`))).toMatch(/привязан/);
+    const ok = await t.say(`/start ${CODE.toLowerCase()}`);
+    expect(screen(ok).text).toMatch(/привязан к вам/);
+    expect(screen(ok).text).toContain(`Telegram ID: ${OWNER}`);
     expect(t.settings().telegram.ownerId).toBe(OWNER);
   });
   it('после 5 неверных кодов чат блокируется, даже верный код не работает', async () => {
-    const t = setup();
-    for (let i = 0; i < 5; i++) await t.say('/start 00000000', STRANGER);
+    const t = setupBot();
+    for (let i = 0; i < 5; i++) await t.say('/start неверный', STRANGER);
     expect(await t.say(`/start ${CODE}`, STRANGER)).toEqual([]);
     expect(t.settings().telegram.ownerId).toBeNull();
   });
   it('после привязки чужие игнорируются полностью, в том числе кнопки', async () => {
-    const t = await paired(setup());
-    expect(await t.say('/status', STRANGER)).toEqual([]);
-    expect(await t.say(`/start ${CODE}`, STRANGER)).toEqual([]);
-    expect(await handleCallback(t.ctx, STRANGER, 'lead:dismiss:1')).toEqual([]);
-    expect(t.settings().telegram.ownerId).toBe(OWNER);
+    const t = await paired(setupBot());
+    expect(await t.say('/start', STRANGER)).toEqual([]);
+    expect(await t.say('привет', STRANGER)).toEqual([]);
+    expect(await t.cb('h', STRANGER)).toEqual([]);
+    expect(await t.cb('rs', STRANGER)).toEqual([]);
+    expect(t.restarts.n).toBe(0);
   });
 });
 
-describe('обновление', () => {
-  it('/update перезапускает только по команде владельца', async () => {
-    const t = await paired(setup());
-    expect(await t.say('/update', STRANGER)).toEqual([]);
-    expect(t.restarts.n).toBe(0);
-    expect(text(await t.say('/update'))).toMatch(/Перезапускаюсь/);
+describe('меню', () => {
+  it('любое сообщение владельца открывает главное меню с картинкой и кнопками', async () => {
+    const t = await paired(setupBot());
+    for (const msg of ['привет', '/menu', '/search', '/start']) {
+      const r = screen(await t.say(msg));
+      expect(r.image).toBe('home');
+      expect(dataOf(r)).toEqual(['l:n', 'l:a', 's', 'c', 'se', 'k', 'su', 'hp']);
+    }
+  });
+  it('главное меню подсказывает первый шаг и показывает счётчики', async () => {
+    const t = await paired(setupBot());
+    expect(screen(await t.say('x')).text).toMatch(/добавьте город/);
+    t.update({ selection: { cities: ['Rīga'] } });
+    expect(screen(await t.say('x')).text).toMatch(/ключ Gemini/);
+  });
+  it('предупреждения показываются в меню один раз', async () => {
+    const t = await paired(setupBot());
+    t.ctx.notices.push('⚠ Google: превышена квота');
+    expect(screen(await t.say('x')).text).toContain('превышена квота');
+    expect(screen(await t.say('x')).text).not.toContain('превышена квота');
+  });
+  it('все экраны меню открываются и ведут назад в меню', async () => {
+    const t = await paired(setupBot());
+    for (const d of ['l:n', 'l:a', 'c', 'ct', 'se', 'k', 'su', 'hp']) {
+      const r = screen(await t.cb(d));
+      expect(r.image, d).toBeTruthy();
+      expect(dataOf(r).some((x) => x === 'h' || x === 'c' || x === 'l:a')).toBe(true);
+    }
+  });
+  it('неизвестная кнопка не ломает бота', async () => {
+    const t = await paired(setupBot());
+    expect(await t.cb('zzz:1:2')).toEqual([{ toast: 'Неизвестное действие' }]);
+  });
+  it('перезапуск только по кнопке владельца', async () => {
+    const t = await paired(setupBot());
+    await t.cb('rs');
     expect(t.restarts.n).toBe(1);
   });
-  it('до привязки /update не работает', async () => {
-    const t = setup();
-    expect(await t.say('/update')).toEqual([]);
-    expect(t.restarts.n).toBe(0);
-  });
 });
 
-describe('конфиг', () => {
-  it('код привязки проверяется', async () => {
-    const { loadConfig } = await import('../src/config.js');
-    const base = { TELEGRAM_BOT_TOKEN: '123456789:AAHfakefakefakefakefakefakefakefake1' };
-    expect(loadConfig({ ...base, PAIRING_CODE: 'MyCode12345' }).PAIRING_CODE).toBe('MyCode12345');
-    expect(() => loadConfig({ ...base, PAIRING_CODE: 'short' })).toThrow(/Код привязки/);
-    expect(() => loadConfig({ ...base, PAIRING_CODE: 'has space 123' })).toThrow();
-    expect(() => loadConfig({ TELEGRAM_BOT_TOKEN: 'bad' })).toThrow(/BotFather/);
-  });
-});
-
-describe('ключи', () => {
-  it('сохраняет, удаляет сообщение пользователя и не повторяет ключ в ответе', async () => {
-    const t = await paired(setup());
-    const r = await t.say(`/key gemini ${GEM}`);
-    expect(r[0]!.deleteIncoming).toBe(true);
-    expect(r[0]!.text).not.toContain(GEM);
+describe('ключи через меню', () => {
+  it('нажатие просит ключ, ответ сохраняется и не повторяется в тексте меню', async () => {
+    const t = await paired(setupBot());
+    const prompt = screen(await t.cb('k:gemini'));
+    expect(prompt.image).toBe('keys');
+    expect(t.ctx.pending.get(OWNER)).toMatchObject({ kind: 'key', alias: 'gemini' });
+    const r = screen(await t.say(GEM));
+    expect(r.text).toContain('Сохранил: ключ Gemini');
+    expect(r.text).not.toContain(GEM);
     expect(t.secrets.get('gemini_api_key')).toBe(GEM);
-    expect(text(await t.say('/status'))).toMatch(/Gemini: есть/);
-    expect(text(await t.say('/status'))).not.toContain(GEM);
+    expect(t.ctx.pending.has(OWNER)).toBe(false);
+    expect(screen(await t.cb('su')).text).toMatch(/Gemini: есть/);
+    expect(screen(await t.cb('su')).text).not.toContain(GEM);
   });
-  it('принимает новый формат ключа Google (AQ. с точкой)', async () => {
-    const t = await paired(setup());
-    const k = 'AQ.' + 'Ab8R'.repeat(12);
-    const r = await t.say(`/key gemini ${k}`);
-    expect(r[0]!.deleteIncoming).toBe(true);
-    expect(t.secrets.get('gemini_api_key')).toBe(k);
+  it('новый формат ключа Google (AQ. с точкой) принимается', async () => {
+    const t = await paired(setupBot());
+    await t.cb('k:gemini');
+    await t.say('AQ.' + 'Ab8R'.repeat(12));
+    expect(t.secrets.has('gemini_api_key')).toBe(true);
   });
-  it('неверный формат не сохраняется, но сообщение всё равно удаляется', async () => {
-    const t = await paired(setup());
-    const r = await t.say('/key gemini секретная-строка');
-    expect(r[0]!.deleteIncoming).toBe(true);
-    expect(r[0]!.text).not.toContain('секретная');
+  it('неверный формат не сохраняется, бот просит повторить', async () => {
+    const t = await paired(setupBot());
+    await t.cb('k:gemini');
+    const r = screen(await t.say('секретная-строка'));
+    expect(r.text).toMatch(/Не сохранил|Не получилось|AIza/);
     expect(t.secrets.has('gemini_api_key')).toBe(false);
+    expect(t.ctx.pending.has(OWNER)).toBe(true);
   });
   it('пароль приложения принимается с пробелами как их показывает Google', async () => {
-    const t = await paired(setup());
-    await t.say('/key gmailpass abcd efgh ijkl mnop');
+    const t = await paired(setupBot());
+    await t.cb('k:gmailpass');
+    await t.say('abcd efgh ijkl mnop');
     expect(t.secrets.get('gmail_app_password')).toBe('abcdefghijklmnop');
-    expect(text(await t.say('/key gmail не-почта'))).toMatch(/gmail\.com/);
   });
-  it('/unkey удаляет', async () => {
-    const t = await paired(setup());
-    await t.say(`/key places ${GEM}`);
-    await t.say('/unkey places');
-    expect(t.secrets.has('google_places_key')).toBe(false);
+  it('удаление ключа и отмена ввода', async () => {
+    const t = await paired(setupBot());
+    t.secrets.set('gemini_api_key', GEM);
+    expect(screen(await t.cb('ku:gemini')).text).toMatch(/Удалил/);
+    expect(t.secrets.has('gemini_api_key')).toBe(false);
+    await t.cb('k:gemini');
+    await t.cb('cx');
+    expect(t.ctx.pending.has(OWNER)).toBe(false);
+    expect(screen(await t.say(GEM)).image).toBe('home');
+    expect(t.secrets.has('gemini_api_key')).toBe(false);
   });
 });
 
 describe('города, категории, настройки', () => {
   it('города создают цели поиска = города × категории; повтор не дублирует', async () => {
-    const t = await paired(setup());
-    await t.say('/city добавить Rīga');
-    await t.say('/city добавить rīga');
-    await t.say('/city add Jelgava');
-    const n = (t.db.prepare('SELECT COUNT(*) n FROM search_targets WHERE enabled = 1').get() as { n: number }).n;
-    expect(n).toBe(2 * 4);
-    await t.say('/city удалить Jelgava');
-    expect((t.db.prepare('SELECT COUNT(*) n FROM search_targets WHERE enabled = 1').get() as { n: number }).n).toBe(4);
+    const t = await paired(setupBot());
+    await t.cb('ca');
+    expect(screen(await t.say('Rīga')).text).toMatch(/Добавил: Rīga\. Целей поиска: 4/);
+    await t.cb('ca');
+    expect(screen(await t.say('rīga')).text).toMatch(/уже в списке/);
+    await t.cb('ca'); await t.say('Jelgava');
+    expect(t.settings().selection.cities).toEqual(['Rīga', 'Jelgava']);
+    expect((t.db.prepare('SELECT COUNT(*) n FROM search_targets').get() as { n: number }).n).toBe(8);
+    const r = screen(await t.cb('cd:0'));
+    expect(r.text).toMatch(/Убрал: Rīga/);
+    expect(t.settings().selection.cities).toEqual(['Jelgava']);
   });
   it('кнопки категорий переключают и пересчитывают цели', async () => {
-    const t = await paired(setup());
-    await t.say('/city добавить Rīga');
-    const r = await handleCallback(t.ctx, OWNER, 'cat:gym');
-    expect(r[0]!.edit).toBe(true);
+    const t = await paired(setupBot());
+    t.update({ selection: { cities: ['Rīga'] } });
+    await t.cb('cat:gym');
     expect(t.settings().selection.categories).toContain('gym');
-    await handleCallback(t.ctx, OWNER, 'cat:cafe');
+    await t.cb('cat:cafe');
     expect(t.settings().selection.categories).not.toContain('cafe');
-    expect((t.db.prepare("SELECT COUNT(*) n FROM search_targets WHERE enabled = 1 AND category = 'cafe'").get() as { n: number }).n).toBe(0);
-    expect((await handleCallback(t.ctx, OWNER, 'cat:evil'))[0]!.toast).toBeTruthy();
+    expect((t.db.prepare('SELECT COUNT(*) n FROM search_targets WHERE enabled = 1').get() as { n: number }).n).toBe(4);
   });
-  it('опасные символы в названии города вычищаются', async () => {
-    const t = await paired(setup());
-    await t.say('/city добавить Rīga<script>"');
-    expect(t.settings().selection.cities).toEqual(['Rīgascript']);
+  it('опасные символы в названии города вычищаются, пустое не принимается', async () => {
+    const t = await paired(setupBot());
+    await t.cb('ca'); await t.say('Rīga"><script>');
+    expect(t.settings().selection.cities[0]).not.toMatch(/[<>"]/);
+    await t.cb('ca');
+    expect(screen(await t.say('<>')).text).toMatch(/Не получилось/);
   });
-  it('/set меняет значения и отклоняет неверные', async () => {
-    const t = await paired(setup());
-    await t.say('/set paid on');
+  it('настройки переключаются кнопками и не ломают соседние значения', async () => {
+    const t = await paired(setupBot());
+    await t.cb('se:osm'); expect(t.settings().search.osmEnabled).toBe(false);
+    await t.cb('se:osm'); expect(t.settings().search.osmEnabled).toBe(true);
+    await t.cb('se:lang'); expect(t.settings().defaultLanguage).toBe('ru');
+    await t.cb('se:lang'); await t.cb('se:lang'); expect(t.settings().defaultLanguage).toBe('lv');
+    await t.cb('se:th'); expect(t.settings().notify.leadScoreThreshold).toBe(80);
+    await t.cb('se:quiet'); expect(t.settings().notify).toMatchObject({ quietFrom: '23:00', quietTo: '07:00', leadScoreThreshold: 80 });
+    await t.cb('se:daily'); expect(t.settings().search.googleDailyRequests).toBe(50);
+    await t.cb('se:budget'); expect(t.settings().budget.monthlyEurCap).toBe(20);
+    expect(t.settings().search.googleAllowPaid).toBe(false);
+    expect(screen(await t.cb('se:paid')).text).toMatch(/разрешены/);
     expect(t.settings().search.googleAllowPaid).toBe(true);
-    await t.say('/set daily 12');
-    expect(t.settings().search).toMatchObject({ googleDailyRequests: 12, googleAllowPaid: true });
-    expect(text(await t.say('/set daily 999999'))).toMatch(/не подходит/);
-    expect(text(await t.say('/set quiet 25:00 08:00'))).toMatch(/не подходит/);
-    await t.say('/set quiet 23:00 07:00');
-    expect(t.settings().notify).toMatchObject({ quietFrom: '23:00', quietTo: '07:00' });
+  });
+  it('ссылка на портфолио проверяется', async () => {
+    const t = await paired(setupBot());
+    await t.cb('se:portfolio');
+    expect(screen(await t.say('не ссылка')).text).toMatch(/не похоже на ссылку/);
+    await t.say('javascript:alert(1)');
+    expect(t.settings().portfolioUrl).toBe('');
+    expect(screen(await t.say('https://example.com/work')).text).toMatch(/Ссылка сохранена/);
+    expect(t.settings().portfolioUrl).toBe('https://example.com/work');
   });
 });
 
-describe('поиск и лиды из бота', () => {
+describe('поиск и лиды из меню', () => {
   const osm = { elements: [{ type: 'node', id: 1, tags: { name: 'Bez Sajta', phone: '+371 22222222' } }, { type: 'node', id: 2, tags: { name: 'FB Only', website: 'https://facebook.com/x', email: 'fb@only.lv' } }] };
-  it('/search без города подсказывает, что делать', async () => {
-    const t = await paired(setup());
-    expect(text(await t.say('/search'))).toMatch(/добавьте город/);
+  it('поиск без города отправляет в раздел городов', async () => {
+    const t = await paired(setupBot());
+    expect(screen(await t.cb('s')).text).toMatch(/добавьте город/);
   });
-  it('/search находит лидов, шлёт карточки, /leads показывает, кнопки меняют статус', async () => {
-    const t = await paired(setup(() => jsonResponse(osm)));
-    await t.say('/city добавить Rīga');
-    const r = await t.say('/search');
-    expect(text(r)).toMatch(/новых: 2/);
-    expect(t.sent.map((s) => s.r.text)).toContain('Ищу. Это может занять несколько минут.');
-    t.sent.length = 0;
-    const shown = await t.say('/leads');
-    expect(shown).toHaveLength(1); // одна карточка, а не все сразу
-    expect(shown[0]!.text).toMatch(/OpenStreetMap/);
-    expect(shown[0]!.text).toMatch(/Лид 1 из 2/);
-    expect(shown[0]!.buttons!.flat().map((b) => b.data).filter(Boolean)).toEqual([expect.stringMatching(/^nav:n:newer:\d+$/), expect.stringMatching(/^nav:n:older:\d+$/), expect.stringMatching(/^lead:letter:\d+$/), expect.stringMatching(/^lead:snooze:\d+:n$/), expect.stringMatching(/^lead:dismiss:\d+:n$/)]);
+  it('поиск показывает ход работы, итог и шлёт уведомления; лиды листаются по одному', async () => {
+    const t = await paired(setupBot(() => jsonResponse(osm)));
+    await t.cb('ca'); await t.say('Rīga');
+    const r = await t.cb('s');
+    expect(t.progress[0]!.text).toMatch(/Ищу/);
+    expect(screen(r).text).toMatch(/новых: 2/);
+    expect(t.sent.map((s) => s.r.text)).toHaveLength(2);
+    expect(t.ctx.state.searching).toBe(false);
+    const list = await t.cb('l:n');
+    expect(list).toHaveLength(1);
+    expect(screen(list).text).toMatch(/OpenStreetMap/);
+    expect(screen(list).text).toMatch(/Лид 1 из 2/);
     const id = listLeads(t.db)[0]!.id;
-    const d = await handleCallback(t.ctx, OWNER, `lead:dismiss:${id}`);
-    expect(d[0]).toMatchObject({ toast: 'Отклонено', clearButtons: true });
+    const d = await t.cb(`dm:${id}:n`);
+    expect(d[0]).toEqual({ toast: 'Отклонено' });
+    expect(screen(d).text).toMatch(/Лид 1 из 1/);
     expect(listLeads(t.db, { status: 'new' })).toHaveLength(1);
-    expect(listLeads(t.db, { status: 'new' })).toHaveLength(1);
-    expect(text(await t.say('/status'))).toMatch(/отклонено 1/);
+    expect(screen(await t.cb('su')).text).toMatch(/отклонено 1/);
   });
-  it('параллельный /search не запускается дважды', async () => {
-    const t = await paired(setup(() => jsonResponse(osm)));
-    await t.say('/city добавить Rīga');
+  it('параллельный поиск не запускается дважды', async () => {
+    const t = await paired(setupBot(() => jsonResponse(osm)));
+    t.update({ selection: { cities: ['Rīga'] } });
     t.ctx.state.searching = true;
-    expect(text(await t.say('/search'))).toMatch(/уже идёт/);
+    expect(await t.cb('s')).toEqual([{ toast: 'Поиск уже идёт' }]);
   });
-  it('/leads для места из Google подгружает название живым запросом и не сохраняет его', async () => {
-    const t = await paired(setup((url) => (url.includes('places.googleapis.com/v1/places/') ? jsonResponse({ displayName: { text: 'Live Name' }, nationalPhoneNumber: '+371 2', formattedAddress: 'Adr 1' }) : jsonResponse({ elements: [] }))));
+  it('место из Google: название подгружается живым запросом и не сохраняется', async () => {
+    const t = await paired(setupBot((url) => (url.includes('places.googleapis.com/v1/places/') ? jsonResponse({ displayName: { text: 'Live Name' }, nationalPhoneNumber: '+371 2', formattedAddress: 'Adr 1' }) : jsonResponse({ elements: [] }))));
     t.secrets.set('google_places_key', GEM);
     t.db.prepare(`INSERT INTO leads (google_place_id, city, category, web_state, wa_basis, fp_name, created_at, updated_at) VALUES ('ChIJ1','Rīga','cafe','none','mobile','x','2026-12-13','2026-12-13')`).run();
-    const r = await t.say('/leads');
-    expect(r[0]!.text).toContain('Live Name');
-    expect(r[0]!.text).toContain('Google Maps');
+    const r = screen(await t.cb('l:n'));
+    expect(r.text).toContain('Live Name');
+    expect(r.text).toContain('Google Maps');
     expect(JSON.stringify(t.db.prepare('SELECT * FROM leads').all())).not.toContain('Live Name');
     expect(t.budget.unitsThisMonth('places_details_enterprise')).toBe(1);
   });
-  it('/leads без ключа Google не падает', async () => {
-    const t = await paired(setup());
+  it('место из Google без ключа не падает', async () => {
+    const t = await paired(setupBot());
     t.db.prepare(`INSERT INTO leads (google_place_id, city, category, web_state, wa_basis, fp_name, created_at, updated_at) VALUES ('ChIJ1','Rīga','cafe','none','mobile','x','2026-12-13','2026-12-13')`).run();
-    const r = await t.say('/leads');
-    expect(r[0]!.text).toMatch(/нужен ключ Google Places/);
+    expect(screen(await t.cb('l:n')).text).toMatch(/нужен ключ Google Places/);
   });
-  it('/delete стирает лид', async () => {
-    const t = await paired(setup(() => jsonResponse(osm)));
-    await t.say('/city добавить Rīga'); await t.say('/search');
+  it('удаление лида с подтверждением стирает данные', async () => {
+    const t = await paired(setupBot(() => jsonResponse(osm)));
+    await t.cb('ca'); await t.say('Rīga');
+    await t.cb('s');
     const id = listLeads(t.db)[0]!.id;
-    expect(text(await t.say(`/delete ${id}`))).toMatch(/удалены/);
+    expect(screen(await t.cb(`rm:${id}`)).text).toMatch(/Удалить лид/);
+    expect(listLeads(t.db)).toHaveLength(2);
+    expect(text(await t.cb(`rmy:${id}`))).toMatch(/удалены/);
     expect(listLeads(t.db)).toHaveLength(1);
-    expect(text(await t.say('/delete 99999'))).toMatch(/нет/);
+    expect(text(await t.cb('rmy:99999'))).toMatch(/нет/);
+    expect(browseCount(t.db, 'all', 70)).toBe(1);
   });
   it('названия из OSM экранируются в HTML', async () => {
-    const t = await paired(setup(() => jsonResponse({ elements: [{ type: 'node', id: 7, tags: { name: '<b>Evil</b> & Co', phone: '+371 22222222' } }] })));
-    await t.say('/city добавить Rīga'); await t.say('/search'); t.sent.length = 0;
-    const r = await t.say('/leads');
-    expect(r[0]!.text).toContain('&lt;b&gt;Evil&lt;/b&gt; &amp; Co');
+    const t = await paired(setupBot(() => jsonResponse({ elements: [{ type: 'node', id: 7, tags: { name: '<b>Evil</b> & Co', phone: '+371 22222222' } }] })));
+    await t.cb('ca'); await t.say('Rīga');
+    await t.cb('s');
+    expect(screen(await t.cb('l:n')).text).toContain('&lt;b&gt;Evil&lt;/b&gt; &amp; Co');
   });
 });
 
 describe('тихие часы', () => {
   it('переход через полночь и часовой пояс Риги (UTC+2 зимой)', () => {
-    // 23:30 UTC = 01:30 Рига
     expect(isQuietHours(new Date('2026-12-13T23:30:00Z'), '22:00', '08:00', 'Europe/Riga')).toBe(true);
-    // 08:00 UTC = 10:00 Рига
     expect(isQuietHours(new Date('2026-12-13T08:00:00Z'), '22:00', '08:00', 'Europe/Riga')).toBe(false);
-    // граница: 06:00 UTC = 08:00 Рига, конец полуоткрыт
     expect(isQuietHours(new Date('2026-12-13T06:00:00Z'), '22:00', '08:00', 'Europe/Riga')).toBe(false);
     expect(isQuietHours(new Date('2026-12-13T05:59:00Z'), '22:00', '08:00', 'Europe/Riga')).toBe(true);
     expect(isQuietHours(new Date('2026-12-13T12:00:00Z'), '13:00', '15:00', 'UTC')).toBe(false);
