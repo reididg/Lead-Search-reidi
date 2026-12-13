@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeDb, fakeFetch, jsonResponse } from './helpers.js';
 import { setupBot, paired, dataOf, screen } from './botharness.js';
-import { adCount, adFirst, adNeighbor, fetchIub, insertAd, isWebJob, isWebTitle, parseCvmarketRss, parseIubDay, parseManual, prune, refreshAds, unnotifiedAds, markAdsNotified, getAd, type AdCandidate } from '../src/ads.js';
+import { adCount, adFirst, adNeighbor, extractBudget, extractContacts, fetchChannel, fetchIub, insertAd, isSiteRequest, isWebTitle, parseChannelHtml, parseChannelName, parseIubDay, parseManual, postToAd, prune, refreshAds, unnotifiedAds, markAdsNotified, getAd, type AdCandidate } from '../src/ads.js';
 import { createBackup, restoreFrom } from '../src/backup.js';
 import { openDb } from '../src/db.js';
 
@@ -12,11 +12,6 @@ const notice = (o: Record<string, unknown>) => ({
   contactPoint: { electronicMail: 'iepirkumi@jelgava.lv', telephone: '+371 63000000' },
   tenderingProcess: { documentsURL: 'https://www.eis.gov.lv/EKEIS/Procurement/1', deadlineReceiptTendersEndDate: '2026-12-30T12:00:00+02:00' }, lots: [], ...o,
 });
-const RSS = `<?xml version="1.0"?><rss><channel>
-<item><link>https://www.cvmarket.lv/web-designer-riga-sia-x-1664911</link><pubDate>Sun, 13 Dec 2026 04:32:20 +0200</pubDate><title>Web Designer &amp; UI</title></item>
-<item><link>https://www.cvmarket.lv/zales-darbinieks-riga-1664903</link><pubDate>Sun, 13 Dec 2026 06:07:41 +0200</pubDate><title>Zāles darbinieks</title></item>
-<item><link>https://evil.example/web-designer-1</link><pubDate>Sun, 13 Dec 2026 06:07:41 +0200</pubDate><title>Web Designer</title></item>
-</channel></rss>`;
 const cand = (o: Partial<AdCandidate> = {}): AdCandidate => ({ source: 'iub', extId: 'A', title: 'Mājaslapa', url: 'https://x.lv/1', publishedAt: '2026-12-12', ...o });
 
 describe('фильтры объявлений', () => {
@@ -25,9 +20,6 @@ describe('фильтры объявлений', () => {
     expect(isWebTitle('Iestādes MĀJASLAPAS atjaunošana')).toBe(true);
     expect(isWebTitle('Virtuālās realitātes briļļu un web kameras piegāde')).toBe(false);
     expect(isWebTitle('Ceļu remonts')).toBe(false);
-    expect(isWebJob('Senior Web Designer')).toBe(true);
-    expect(isWebJob('Frontend Developer')).toBe(true);
-    expect(isWebJob('Zāles darbinieks')).toBe(false);
   });
 });
 
@@ -35,6 +27,7 @@ describe('закупки IUB', () => {
   it('берёт открытые закупки по CPV и по названию, срок и контакты читаются', () => {
     const r = parseIubDay([notice({}), notice({ procurementProcedureIdentifier: 'P2', name: 'Vietnes izstrāde', cpvType: '79000000-4' })], '2026-12-12');
     expect(r).toHaveLength(2);
+    expect(r[0]!.budget).toBeUndefined();
     expect(r[0]).toMatchObject({ source: 'iub', extId: 'PROC-1', title: 'Mājaslapas izstrāde', org: 'Jelgavas novada dome', deadline: '2026-12-30', email: 'iepirkumi@jelgava.lv', phone: '+371 63000000', url: 'https://www.eis.gov.lv/EKEIS/Procurement/1' });
   });
   it('итоги, договоры и изменения, а также чужие темы отбрасываются', () => {
@@ -56,10 +49,85 @@ describe('закупки IUB', () => {
   });
 });
 
-describe('CVMarket', () => {
-  it('из ленты берутся только веб-вакансии со ссылкой на сам сайт', () => {
-    const r = parseCvmarketRss(RSS, NOW);
-    expect(r).toEqual([{ source: 'cvmarket', extId: '1664911', title: 'Web Designer & UI', url: 'https://www.cvmarket.lv/web-designer-riga-sia-x-1664911', publishedAt: '2026-12-13' }]);
+const post = (id: number, text: string, date = '2026-12-12') => `<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message" data-post="zakazy_lv/${id}"><div class="tgme_widget_message_text js-message_text" dir="auto">${text}</div><div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/zakazy_lv/${id}"><time datetime="${date}T09:15:00+00:00" class="time">09:15</time></a></div></div></div>`;
+const page = (...posts: string[]) => `<html><body><div class="tgme_widget_message_history">${posts.join('\n')}</div></body></html>`;
+
+describe('заказчики: распознавание объявлений', () => {
+  it('просьба сделать сайт проходит на русском, латышском и английском', () => {
+    expect(isSiteRequest('Нужен сайт для кафе в Риге, бюджет 500 €. Писать @ivan_riga')).toBe(true);
+    expect(isSiteRequest('Требуется разработать интернет-магазин на WooCommerce, до 1200 евро')).toBe(true);
+    expect(isSiteRequest('Vajag mājaslapu frizētavai, budžets 300 EUR. Zvanīt +37126123456')).toBe(true);
+    expect(isSiteRequest('Кто работает с Тильдой?\n\nЗадача: перенести сайт с Битрикса на Тильду, оплата 15 000 ₽. Пишите @designer_riga')).toBe(true);
+    expect(extractBudget('Оплата: 10-15 000 ₽')).toBe('10-15000 ₽');
+    expect(isSiteRequest('Looking for a developer to build a website for my restaurant, budget $800')).toBe(true);
+  });
+  it('реклама исполнителей и вакансии отбрасываются', () => {
+    expect(isSiteRequest('Делаю сайты под ключ, портфолио в профиле. Нужен сайт? Пишите')).toBe(false);
+    expect(isSiteRequest('Предлагаю создать лендинг за 90 €, скидка 10%')).toBe(false);
+    expect(isSiteRequest('Ищу заказы на разработку сайтов, опыт 5 лет')).toBe(false);
+    expect(isSiteRequest('Вакансия: нужен веб-разработчик в штат, зарплата 2000 €')).toBe(false);
+    expect(isSiteRequest('Es veidoju mājaslapas, piedāvāju pakalpojumus')).toBe(false);
+    expect(isSiteRequest('We offer website design. Need a website? Contact us')).toBe(false);
+    expect(isSiteRequest('Нужна машина на выходные')).toBe(false);
+    expect(isSiteRequest('сайт')).toBe(false);
+  });
+});
+
+describe('заказчики: бюджет и контакты', () => {
+  it('бюджет в разных записях', () => {
+    expect(extractBudget('Нужен сайт, бюджет 500 €')).toBe('500 €');
+    expect(extractBudget('Сайт за 300-500 евро')).toBe('300-500 €');
+    expect(extractBudget('Сайт, до 1 200 EUR')).toBe('до 1200 €');
+    expect(extractBudget('Budget: $800 for a landing')).toBe('800 $');
+    expect(extractBudget('Vajag lapu, 250 eur')).toBe('250 €');
+    expect(extractBudget('бюджет 700, сроки горят')).toBe('700 (валюта не указана)');
+    expect(extractBudget('Нужен сайт, цену обсудим')).toBeUndefined();
+    expect(extractBudget('Звоните 26123456, нужен сайт')).toBeUndefined();
+  });
+  it('контакты: почта, телефон, Telegram; собственный канал и боты не считаются', () => {
+    const c = extractContacts('Пишите @zakazy_lv или @Ivan_Riga, почта Ivan@Firma.lv, тел +371 26 123 456', 'zakazy_lv');
+    expect(c).toEqual({ email: 'ivan@firma.lv', tg: '@Ivan_Riga', phone: '+371 26 123 456' });
+    expect(extractContacts('Звоните 26123456', 'x').phone).toBe('26123456');
+    expect(extractContacts('Цена 25000000 евро, @helper_bot', 'x')).toEqual({});
+    expect(extractContacts('Контакт: https://t.me/anna_design', 'zakazy_lv').tg).toBe('@anna_design');
+    expect(extractContacts('Контакт: https://t.me/s/zakazy_lv', 'zakazy_lv').tg).toBeUndefined();
+  });
+});
+
+describe('Telegram-каналы', () => {
+  it('имя канала из ссылки, @имени и просто имени', () => {
+    expect(parseChannelName('https://t.me/zakazy_lv')).toBe('zakazy_lv');
+    expect(parseChannelName('t.me/s/zakazy_lv/123')).toBe('zakazy_lv');
+    expect(parseChannelName('@Zakazy_LV')).toBe('Zakazy_LV');
+    expect(parseChannelName('zakazy_lv')).toBe('zakazy_lv');
+    expect(parseChannelName('не канал')).toBeNull();
+    expect(parseChannelName('https://t.me/+AbCdEfGh1234')).toBeNull();
+  });
+  it('разбор страницы: id, текст с переносами и сущностями, дата', () => {
+    const html = page(post(10, 'Нужен сайт<br/>для &quot;Кафе&quot; &amp; бара, <a href="https://t.me/ivan_riga">@ivan_riga</a>', '2026-12-11'), '<div class="tgme_widget_message_wrap"><div data-post="zakazy_lv/11"></div></div>');
+    expect(parseChannelHtml(html)).toEqual([{ id: 10, text: 'Нужен сайт\nдля "Кафе" & бара, @ivan_riga', date: '2026-12-11' }]);
+  });
+  it('пост превращается в объявление с бюджетом и контактами; без контакта пропускается', () => {
+    const ok = postToAd('zakazy_lv', { id: 5, date: '2026-12-12', text: 'Нужен сайт для салона красоты\nБюджет 400 €\nПисать @anna_beauty' });
+    expect(ok).toMatchObject({ source: 'telegram', extId: 'zakazy_lv/5', title: 'Нужен сайт для салона красоты', org: '@zakazy_lv', url: 'https://t.me/zakazy_lv/5', budget: '400 €', tg: '@anna_beauty' });
+    expect(postToAd('zakazy_lv', { id: 6, date: '2026-12-12', text: 'Нужен сайт для салона красоты, бюджет 400 €' })).toBeNull();
+  });
+  it('канал читается постранично, пока посты не станут старыми', async () => {
+    const f = fakeFetch((url) => ({
+      ok: true, status: 200, json: async () => ({}),
+      text: async () => (url.includes('before=20')
+        ? page(post(19, 'Нужен сайт, звоните +37126123456', '2026-12-09'), post(18, 'Нужен сайт старый, @old_one', '2026-10-01'))
+        : page(post(20, 'Нужен сайт для кафе, бюджет 500 €, @ivan_riga', '2026-12-12'), post(21, 'Погода хорошая'))),
+    }) as never);
+    const r = await fetchChannel(f, 'zakazy_lv', NOW, 14);
+    expect(r.map((a) => a.extId)).toEqual(['zakazy_lv/20', 'zakazy_lv/19']);
+    expect(f.calls[1]!.url).toBe('https://t.me/s/zakazy_lv?before=20');
+    expect(f.calls).toHaveLength(2);
+  });
+  it('закрытый или неверный канал даёт понятную ошибку', async () => {
+    const empty = fakeFetch(() => ({ ok: true, status: 200, json: async () => ({}), text: async () => '<html>Preview unavailable</html>' }) as never);
+    await expect(fetchChannel(empty, 'closed_one', NOW, 14)).rejects.toThrow(/нет публичных постов/);
+    await expect(fetchChannel(fakeFetch(() => jsonResponse({}, 404)), 'nope_nope', NOW, 14)).rejects.toThrow(/404/);
   });
 });
 
@@ -101,14 +169,16 @@ describe('база объявлений', () => {
   });
   it('обновление: сбой одного источника не мешает другому', async () => {
     const h = makeDb();
-    const f = fakeFetch((url) => (url.includes('iub.gov.lv') ? jsonResponse({}, 500) : { ok: true, status: 200, text: async () => RSS, json: async () => ({}) } as never));
-    const rep = await refreshAds(h.db, f, NOW, 14);
+    const chan = (url: string) => (url.includes('t.me/s/') ? { ok: true, status: 200, json: async () => ({}), text: async () => page(post(7, 'Нужен сайт для кафе, бюджет 500 €, @ivan_riga')) } as never : undefined);
+    const f = fakeFetch((url) => chan(url) ?? jsonResponse({}, 500));
+    const rep = await refreshAds(h.db, f, NOW, 14, ['zakazy_lv']);
     expect(rep.created).toBe(1);
     expect(rep.errors).toEqual([]);
-    const f2 = fakeFetch((url) => (url.includes('cvmarket') ? jsonResponse({}, 503) : jsonResponse([notice({})])));
-    const rep2 = await refreshAds(h.db, f2, NOW, 14);
+    const f2 = fakeFetch((url) => (url.includes('t.me/s/') ? jsonResponse({}, 503) : jsonResponse([notice({})])));
+    const rep2 = await refreshAds(h.db, f2, NOW, 14, ['zakazy_lv']);
     expect(rep2.created).toBe(1);
-    expect(rep2.errors[0]).toMatch(/CVMarket.*503/);
+    expect(rep2.errors[0]).toMatch(/@zakazy_lv.*503/);
+    expect(getAd(h.db, 1)).toMatchObject({ budget: '500 €', tg: '@ivan_riga', org: '@zakazy_lv' });
   });
   it('ссылка вручную: только http(s), пометка становится названием', () => {
     expect(parseManual('https://www.ss.lv/msg/1.html нужен сайт для кафе')).toEqual({ url: 'https://www.ss.lv/msg/1.html', title: 'нужен сайт для кафе' });
@@ -179,5 +249,38 @@ describe('объявления в меню', () => {
     expect(await t.cb('d:n', 222)).toEqual([]);
     await t.cb('se:ads');
     expect(t.settings().notify.adsEnabled).toBe(false);
+  });
+  it('карточка показывает бюджет и контакты, есть кнопка «Написать»', async () => {
+    const t = await paired(setupBot());
+    insertAd(t.db, { ...cand({ source: 'telegram', extId: 'c/1', title: 'Нужен сайт для кафе', org: '@c', tg: '@ivan_riga', phone: '+371 26 123 456', email: 'a@b.lv', budget: '500 €', details: 'Нужен сайт для кафе <b>', publishedAt: new Date().toISOString().slice(0, 10) }) }, new Date(), 14);
+    const r = screen(await t.cb('d:n'));
+    expect(r.text).toContain('Бюджет: <b>500 €</b>');
+    expect(r.text).toContain('Telegram: @ivan_riga');
+    expect(r.text).toContain('Телефон: +371 26 123 456');
+    expect(r.text).toContain('Нужен сайт для кафе &lt;b&gt;');
+    expect((r.buttons ?? []).flat().find((b) => b.text === 'Написать @ivan_riga')?.url).toBe('https://t.me/ivan_riga');
+  });
+  it('каналы: добавление проверяет канал и сразу показывает найденное; удаление', async () => {
+    const html = page(post(3, 'Нужен сайт для кафе, бюджет 500 €, @ivan_riga', new Date().toISOString().slice(0, 10)));
+    const t = await paired(setupBot((url) => (url.includes('t.me/s/') ? ({ ok: true, status: 200, json: async () => ({}), text: async () => html } as never) : jsonResponse({}))));
+    expect(screen(await t.cb('dc')).text).toMatch(/Каналов пока нет/);
+    await t.cb('dca');
+    expect(screen(await t.say('не канал')).text).toMatch(/Не похоже на имя канала/);
+    const r = screen(await t.say('https://t.me/zakazy_lv'));
+    expect(r.text).toContain('Добавил @zakazy_lv');
+    expect(r.text).toContain('новых: 1');
+    expect(t.settings().ads.channels).toEqual(['zakazy_lv']);
+    expect(adCount(t.db, 'n', new Date())).toBe(1);
+    await t.cb('dca');
+    expect(screen(await t.say('@ZAKAZY_LV')).text).toMatch(/уже в списке/);
+    expect(screen(await t.cb('dcd:0')).text).toContain('Убрал @zakazy_lv');
+    expect(t.settings().ads.channels).toEqual([]);
+  });
+  it('закрытый канал не добавляется', async () => {
+    const t = await paired(setupBot(() => ({ ok: true, status: 200, json: async () => ({}), text: async () => '<html></html>' }) as never));
+    await t.cb('dca');
+    expect(screen(await t.say('closed_one')).text).toMatch(/Не получилось прочитать @closed_one/);
+    expect(t.settings().ads.channels).toEqual([]);
+    expect(t.ctx.pending.has(111)).toBe(true);
   });
 });

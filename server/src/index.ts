@@ -21,7 +21,7 @@ import { realImap } from './mail.js';
 import { analyzeBatch } from './pipeline.js';
 import { getAnalysis } from './analyze.js';
 import { esc } from './bot/core.js';
-import { markAdsNotified, refreshAds, unnotifiedAds, SOURCE_RU } from './ads.js';
+import { markAdsNotified, refreshAds, unnotifiedAds } from './ads.js';
 import { ensureContacts, isContactable, markNotified } from './leads.js';
 
 const config = loadConfig();
@@ -131,7 +131,7 @@ scheduler.register({
     const s = settings();
     if (!s.notify.adsEnabled) return;
     const now = new Date();
-    const rep = await refreshAds(db, fetchFn, now, s.ads.maxAgeDays);
+    const rep = await refreshAds(db, fetchFn, now, s.ads.maxAgeDays, s.ads.channels);
     for (const e of rep.errors) notice(`Объявления, ${e}`);
     log(`Объявления: новых ${rep.created}, повторов ${rep.duplicates}, устаревших ${rep.old}${rep.errors.length ? `, ошибок ${rep.errors.length}` : ''}`);
     const owner = s.telegram.ownerId;
@@ -140,7 +140,10 @@ scheduler.register({
     const silent = isQuietHours(now, s.notify.quietFrom, s.notify.quietTo, config.TZ);
     for (const ad of fresh.slice(0, 5)) {
       await tg.send(owner, {
-        text: `<b>Новое объявление</b>\n${esc(ad.title)}${ad.org ? `\n${esc(ad.org)}` : ''}\n${esc(SOURCE_RU[ad.source])}${ad.deadline ? `, срок подачи ${ad.deadline.split('-').reverse().join('.')}` : ''}`,
+        text: [`<b>Новое объявление</b>`, esc(ad.title.length > 160 ? `${ad.title.slice(0, 160)}…` : ad.title), ...(ad.org ? [esc(ad.org)] : []),
+          `Бюджет: ${ad.budget ? esc(ad.budget) : 'не указан'}`,
+          ...[ad.tg, ad.phone, ad.email].filter(Boolean).map((x) => esc(x!)),
+          ...(ad.deadline ? [`Срок подачи: ${ad.deadline.split('-').reverse().join('.')}`] : [])].join('\n'),
         buttons: [[{ text: 'Открыть в меню', data: `dv:${ad.id}:n` }, { text: 'Открыть объявление', url: ad.url }]], silent,
       });
     }

@@ -149,6 +149,38 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX idx_ads_status ON ads(status, id);
     `,
   },
+  {
+    id: 6,
+    name: 'ads_requests',
+    sql: `
+      -- Объявления теперь только от заказчиков: бюджет, контакты и текст. Вакансии (cvmarket) убраны.
+      -- Значение cvmarket остаётся допустимым, чтобы старые резервные копии восстанавливались без ошибок.
+      CREATE TABLE ads_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (source IN ('iub','cvmarket','manual','telegram')),
+        ext_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        org TEXT,
+        url TEXT NOT NULL,
+        deadline TEXT,
+        published_at TEXT NOT NULL,
+        email TEXT,
+        phone TEXT,
+        status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','saved','dismissed')),
+        notified_at TEXT,
+        created_at TEXT NOT NULL,
+        details TEXT,
+        budget TEXT,
+        tg TEXT,
+        UNIQUE (source, ext_id)
+      );
+      INSERT INTO ads_new (id, source, ext_id, title, org, url, deadline, published_at, email, phone, status, notified_at, created_at)
+        SELECT id, source, ext_id, title, org, url, deadline, published_at, email, phone, status, notified_at, created_at FROM ads WHERE source != 'cvmarket';
+      DROP TABLE ads;
+      ALTER TABLE ads_new RENAME TO ads;
+      CREATE INDEX idx_ads_status ON ads(status, id);
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {

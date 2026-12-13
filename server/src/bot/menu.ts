@@ -8,7 +8,7 @@ import { analyzeLead } from '../pipeline.js';
 import { editLetter, latestLetter } from '../letters.js';
 import { esc, checkPairing, HELP_TEXT, KEY_DEFS, saveKey, statusText, type BotCtx, type Pending, type Reply } from './core.js';
 import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn } from './format.js';
-import { adCount, adFirst, adNeighbor, adPosition, getAd, insertAd, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
+import { adCount, adFirst, adNeighbor, adPosition, fetchChannel, getAd, insertAd, parseChannelName, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
 import { makeDraft, makeLetter, pipe, showLetter } from './outreach.js';
 
 export type Emit = (r: Reply) => Promise<void>;
@@ -110,18 +110,22 @@ function adCard(c: BotCtx, ad: Ad, sc: 'n' | 'a', notice?: string): Reply {
     `<b>${esc(ad.title)}</b>`,
     ...(ad.org ? [esc(ad.org)] : []),
     `Источник: ${esc(SOURCE_RU[ad.source])} · опубликовано ${dayRu(ad.published_at)}`,
+    `Бюджет: ${ad.budget ? `<b>${esc(ad.budget)}</b>` : 'не указан'}`,
     ...(ad.deadline ? [`Срок подачи: <b>${dayRu(ad.deadline)}</b>`] : []),
+    ...(ad.tg ? [`Telegram: ${esc(ad.tg)}`] : []),
     ...(ad.email ? [`Почта: ${esc(ad.email)}`] : []),
     ...(ad.phone ? [`Телефон: ${esc(ad.phone)}`] : []),
+    ...(ad.details ? ['', esc(ad.details.length > 600 ? `${ad.details.slice(0, 600)}…` : ad.details)] : []),
     ...(ad.status === 'saved' ? ['Сохранено'] : []),
     '',
     pos ? `<b>Объявление ${pos} из ${total}</b>` : `<b>Всего в списке: ${total}</b>`,
   ];
   const rows: Btn[][] = [
     [{ text: '◀ Новее', data: `dn:${sc}:newer:${ad.id}` }, { text: 'Старее ▶', data: `dn:${sc}:older:${ad.id}` }],
-    [{ text: 'Открыть объявление', url: ad.url }],
+    [{ text: 'Открыть объявление', url: ad.url }, ...(ad.tg ? [{ text: `Написать ${ad.tg}`, url: `https://t.me/${ad.tg.slice(1)}` }] : [])],
     [{ text: ad.status === 'saved' ? 'Убрать из сохранённых' : 'Сохранить', data: `ds:${ad.id}:${sc}` }, { text: 'Скрыть', data: `dh:${ad.id}:${sc}` }],
-    [{ text: 'Добавить ссылку', data: 'da' }, MENU_BTN],
+    [{ text: 'Каналы', data: 'dc' }, { text: 'Добавить ссылку', data: 'da' }],
+    [MENU_BTN],
   ];
   return { text: lines.join('\n'), image: 'ads', buttons: rows };
 }
@@ -129,9 +133,22 @@ function adCard(c: BotCtx, ad: Ad, sc: 'n' | 'a', notice?: string): Reply {
 function adEmpty(sc: 'n' | 'a', notice?: string): Reply {
   return {
     image: 'ads',
-    text: [...(notice ? [`<i>${esc(notice)}</i>`, ''] : []), '<b>Объявления</b>', sc === 'n' ? 'Новых объявлений нет.' : 'Объявлений нет.', 'Бот сам проверяет госзакупки (сайты, веб-услуги) и вакансии на CVMarket. Объявления с ss.lv и других сайтов добавляйте ссылкой.'].join('\n'),
-    buttons: [[{ text: 'Добавить ссылку', data: 'da' }, { text: sc === 'n' ? 'Сохранённые и все' : 'Только новые', data: sc === 'n' ? 'd:a' : 'd:n' }], [MENU_BTN]],
+    text: [...(notice ? [`<i>${esc(notice)}</i>`, ''] : []), '<b>Объявления</b>', sc === 'n' ? 'Новых объявлений нет.' : 'Объявлений нет.', 'Бот ищет заказчиков, которым нужен сайт: читает публичные Telegram-каналы из раздела «Каналы» и госзакупки. Объявления с ss.lv и других сайтов добавляйте ссылкой.'].join('\n'),
+    buttons: [[{ text: 'Каналы', data: 'dc' }, { text: 'Добавить ссылку', data: 'da' }], [{ text: sc === 'n' ? 'Сохранённые и все' : 'Только новые', data: sc === 'n' ? 'd:a' : 'd:n' }, MENU_BTN]],
   };
+}
+
+function channelsScreen(c: BotCtx, notice?: string): Reply {
+  const ch = c.settings().ads.channels;
+  const lines = [
+    ...(notice ? [`<i>${esc(notice)}</i>`, ''] : []),
+    '<b>Каналы с заказами</b>',
+    ch.length ? ch.map((x) => `@${esc(x)}`).join('\n') : 'Каналов пока нет.',
+    '',
+    'Бот читает публичные посты канала (то, что видно без входа) и оставляет те, где человеку нужен сайт, есть контакт и, если указан, бюджет. Закрытые каналы и чаты прочитать нельзя.',
+  ];
+  const rows: Btn[][] = ch.map((x, i) => [{ text: `Убрать @${x}`, data: `dcd:${i}` }]);
+  return { image: 'ads', text: lines.join('\n'), buttons: [...rows, [{ text: 'Добавить канал', data: 'dca' }], [{ text: '‹ Объявления', data: 'd:n' }, MENU_BTN]] };
 }
 
 function adAfter(c: BotCtx, sc: 'n' | 'a', id: number, toast: string): Reply[] {
@@ -240,7 +257,7 @@ async function runSearchScreen(c: BotCtx, emit: Emit): Promise<Reply[]> {
 export async function handleCallback(c: BotCtx, chatId: number, data: string, emit: Emit = noEmit): Promise<Reply[]> {
   if (chatId !== c.settings().telegram.ownerId) return [];
   const [kind, a, b, d] = data.split(':');
-  if (kind !== 'ed' && kind !== 'em' && kind !== 'ca' && kind !== 'da' && kind !== 'k' && !(kind === 'se' && a === 'portfolio')) c.pending.delete(chatId);
+  if (kind !== 'ed' && kind !== 'em' && kind !== 'ca' && kind !== 'da' && kind !== 'dca' && kind !== 'k' && !(kind === 'se' && a === 'portfolio')) c.pending.delete(chatId);
   const id = idOf(kind === 'nv' ? d : a);
 
   switch (kind) {
@@ -276,6 +293,17 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     case 'dh': {
       if (id === null || !setAdStatus(c.db, id, 'dismissed')) return [{ toast: 'Не найдено' }];
       return adAfter(c, adSc(b), id, 'Скрыто');
+    }
+    case 'dc': return [channelsScreen(c)];
+    case 'dca':
+      c.pending.set(chatId, { kind: 'chan' });
+      return [prompt('Добавить канал', 'Ссылка или имя публичного канала, например https://t.me/имя_канала или @имя_канала. Бот сразу проверит его и покажет, что нашёл.', 'dc', 'ads')];
+    case 'dcd': {
+      const list = c.settings().ads.channels, i = Number(a);
+      if (!Number.isInteger(i) || !list[i]) return [channelsScreen(c)];
+      const gone = list[i]!;
+      c.update({ ads: { channels: list.filter((_, k) => k !== i) } });
+      return [channelsScreen(c, `Убрал @${gone}.`)];
     }
     case 'da':
       c.pending.set(chatId, { kind: 'ad' });
@@ -424,6 +452,23 @@ async function onInput(c: BotCtx, chatId: number, text: string, p: Pending): Pro
       if (!r.ok) return retry(KEY_DEFS[alias]?.label ?? 'Ключ', KEY_DEFS[alias]?.howTo ?? '', 'k', 'keys', r.text);
       c.pending.delete(chatId);
       return [keysScreen(c, r.text)];
+    }
+    case 'chan': {
+      const name = parseChannelName(text);
+      const list = c.settings().ads.channels;
+      if (!name) return retry('Добавить канал', 'Ссылка вида https://t.me/имя_канала или @имя_канала', 'dc', 'ads', 'Не похоже на имя канала, попробуйте ещё раз.');
+      if (list.some((x) => x.toLowerCase() === name.toLowerCase())) { c.pending.delete(chatId); return [channelsScreen(c, `@${name} уже в списке.`)]; }
+      if (list.length >= 30) { c.pending.delete(chatId); return [channelsScreen(c, 'Не больше 30 каналов.')]; }
+      const now = new Date(), age = c.settings().ads.maxAgeDays;
+      let found;
+      try { found = await fetchChannel(c.fetch, name, now, age); } catch (e) {
+        return retry('Добавить канал', 'Ссылка вида https://t.me/имя_канала или @имя_канала', 'dc', 'ads', `Не получилось прочитать @${name}: ${e instanceof Error ? e.message : 'ошибка'}.`);
+      }
+      c.pending.delete(chatId);
+      c.update({ ads: { channels: [...list, name] } });
+      let created = 0;
+      for (const ad of found) if (insertAd(c.db, ad, now, age) === 'created') created++;
+      return [channelsScreen(c, `Добавил @${name}. Подходящих объявлений за последние ${age} дн.: ${found.length}, новых: ${created}.`)];
     }
     case 'ad': {
       const m = parseManual(text);
