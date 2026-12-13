@@ -1,0 +1,127 @@
+import type { Db } from './db.js';
+import type { AppSettings } from './settings.js';
+import type { Lead } from './leads.js';
+import type { StoredAnalysis } from './analyze.js';
+import { categoryByKey } from './categories.js';
+import { generateJson, LlmError, pickFlashModel } from './llm.js';
+import type { FetchFn } from './sources/types.js';
+
+export type Lang = 'lv' | 'ru' | 'en';
+export interface Letter { id: number; lead_id: number; lang: Lang; subject: string; body: string; created_at: string; draft_at: string | null }
+
+const LANG_NAME: Record<Lang, string> = { lv: 'Latvian', ru: 'Russian', en: 'English' };
+const SIGNOFF: Record<Lang, string> = { lv: 'Ar cieņu,', ru: 'С уважением,', en: 'Best regards,' };
+const PORTFOLIO: Record<Lang, string> = { lv: 'Darbu piemēri', ru: 'Примеры работ', en: 'Portfolio' };
+const OPT_OUT: Record<Lang, string> = {
+  lv: 'Ja šādi piedāvājumi jūs neinteresē, atbildiet uz šo e-pastu ar vārdu «Atteikties», un es jūs vairs netraucēšu.',
+  ru: 'Если такие предложения вам неинтересны, ответьте на это письмо словом «Отказаться», и я больше не побеспокою вас.',
+  en: 'If you prefer not to receive such offers, just reply with “Unsubscribe” and I will not contact you again.',
+};
+
+/** Длинные и средние тире в письмах запрещены. Заменяем на запятую, а дефис внутри слов не трогаем. */
+export function stripDashes(s: string): string {
+  return s
+    .replace(/[ \t]*[—–―‒−][ \t]*/g, ', ')
+    .replace(/(?<=\S)[ \t]+-[ \t]+(?=\S)/g, ', ')
+    .replace(/^[ \t]*[-•*][ \t]+/gm, '')
+    .replace(/,\s*,/g, ',')
+    .replace(/[ \t]+,/g, ',')
+    .replace(/,\s*([.!?])/g, '$1');
+}
+
+export const hasBadDash = (s: string) => /[—–―‒−]/.test(s) || /\s-\s/.test(s);
+
+const FACT_EN: Record<string, string> = {
+  no_viewport: 'The website does not seem to be adapted for mobile phones (no viewport setting).',
+  no_https: 'The website opens without a secure HTTPS connection.',
+  old_tech: 'The page uses outdated markup techniques.',
+  table_layout: 'The page layout looks table-based and dated.',
+  slow: 'The home page loads slowly.',
+  thin_content: 'The home page has very little text.',
+  http_error: 'The home page returned an error when checked.',
+  unreachable: 'The website did not open when I checked it.',
+  no_description: 'The page has no description for search engines.',
+};
+
+/** Только проверенные факты. Всё, чего здесь нет, в письмо попасть не должно. */
+export function factsForPrompt(lead: Lead, analysis?: StoredAnalysis): string[] {
+  const out: string[] = [];
+  if (lead.web_state === 'none') out.push('I could not find a website for this business in public sources.');
+  else if (lead.web_state === 'social') {
+    let host = 'a social network page';
+    try { host = new URL(lead.website ?? '').hostname.replace(/^www\./, ''); } catch { /* оставляем общий текст */ }
+    out.push(`The business seems to present itself through ${host} instead of its own website.`);
+  } else if (analysis) {
+    for (const i of analysis.issues) {
+      if (i.code === 'old_copyright') out.push(`The footer says © ${analysis.facts.copyrightYear}, so the site looks not updated for a long time.`);
+      else if (FACT_EN[i.code]) out.push(FACT_EN[i.code]!);
+    }
+  }
+  return out.slice(0, 4);
+}
+
+export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
+  const cat = categoryByKey(lead.category)?.label ?? lead.category;
+  const facts = factsForPrompt(lead, analysis);
+  return [
+    `You write a short, polite first email from a freelance web designer to a local business in Latvia.`,
+    `Write in ${LANG_NAME[lang]}. Use the formal "you" form.`,
+    `Business: ${lead.name ?? 'the business'}, city: ${lead.city}, kind of business: ${cat}.`,
+    `Verified facts. Use ONLY these, never invent anything else, no numbers, no claims about the business beyond them:`,
+    ...facts.map((f) => `- ${f}`),
+    ``,
+    `Rules:`,
+    `- 80 to 130 words. Address the company in general, not a named person, with a short greeting.`,
+    `- Mention at most two of the facts, kindly and concretely. No criticism, no pressure, no flattery.`,
+    `- Offer to make a simple modern website or to refresh the current one, and ask whether they would like to see examples.`,
+    `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
+    `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
+    `Return JSON only: {"subject": "max 60 characters", "body": "the email text"}.`,
+  ].join('\n');
+}
+
+export function composeFinal(body: string, lang: Lang, s: Pick<AppSettings, 'senderName' | 'portfolioUrl'>): string {
+  const lines = [stripDashes(body).trim(), '', SIGNOFF[lang], s.senderName];
+  if (s.portfolioUrl) lines.push(`${PORTFOLIO[lang]}: ${s.portfolioUrl}`);
+  lines.push('', OPT_OUT[lang]);
+  return lines.join('\n');
+}
+
+export interface LetterDeps { db: Db; fetch: FetchFn; apiKey: string; settings: () => AppSettings; saveModel?: (m: string) => void; now?: () => Date }
+
+export async function generateLetter(d: LetterDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<Letter> {
+  const prompt = buildPrompt(lead, analysis, lang);
+  let model = d.settings().geminiModel;
+  let raw: unknown;
+  try {
+    raw = await generateJson(d.fetch, d.apiKey, model, prompt);
+  } catch (e) {
+    if (!(e instanceof LlmError && e.status === 404)) throw e;
+    const alt = await pickFlashModel(d.fetch, d.apiKey);
+    if (!alt || alt === model) throw e;
+    model = alt;
+    d.saveModel?.(alt);
+    raw = await generateJson(d.fetch, d.apiKey, model, prompt);
+  }
+  const o = raw as { subject?: unknown; body?: unknown };
+  if (typeof o?.subject !== 'string' || typeof o?.body !== 'string' || o.body.trim().length < 40) throw new LlmError('Gemini вернул пустое письмо, попробуйте ещё раз');
+  const subject = stripDashes(o.subject).replace(/\s+/g, ' ').trim().slice(0, 80);
+  const body = composeFinal(o.body, lang, d.settings());
+  if (hasBadDash(subject) || hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
+  const now = (d.now?.() ?? new Date()).toISOString();
+  const r = d.db.prepare('INSERT INTO letters (lead_id, lang, subject, body, created_at) VALUES (?,?,?,?,?)').run(lead.id, lang, subject, body, now);
+  return { id: Number(r.lastInsertRowid), lead_id: lead.id, lang, subject, body, created_at: now, draft_at: null };
+}
+
+export function latestLetter(db: Db, leadId: number): Letter | undefined {
+  return db.prepare('SELECT * FROM letters WHERE lead_id = ? ORDER BY id DESC LIMIT 1').get(leadId) as Letter | undefined;
+}
+
+export function editLetter(db: Db, id: number, patch: { subject?: string; body?: string }): void {
+  if (patch.subject !== undefined) db.prepare('UPDATE letters SET subject = ?, draft_at = NULL WHERE id = ?').run(stripDashes(patch.subject).slice(0, 120), id);
+  if (patch.body !== undefined) db.prepare('UPDATE letters SET body = ?, draft_at = NULL WHERE id = ?').run(stripDashes(patch.body).slice(0, 6000), id);
+}
+
+export function markDraft(db: Db, id: number, now = new Date()): void {
+  db.prepare('UPDATE letters SET draft_at = ? WHERE id = ?').run(now.toISOString(), id);
+}

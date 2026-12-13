@@ -13,7 +13,7 @@ import { listLeads } from '../src/leads.js';
 const OWNER = 111, STRANGER = 222, CODE = 'ABCD1234';
 const GEM = 'AIza' + 'x'.repeat(35);
 
-function setup(handler: Parameters<typeof fakeFetch>[0] = () => jsonResponse({ elements: [] })) {
+function setup(handler: Parameters<typeof fakeFetch>[0] = () => jsonResponse({ elements: [] }), extra: Partial<Pick<BotCtx, 'pageFetch' | 'imap'>> = {}) {
   const h = makeDb();
   const sent: { chatId: number; r: Reply }[] = [];
   const fetch = fakeFetch(handler);
@@ -22,6 +22,8 @@ function setup(handler: Parameters<typeof fakeFetch>[0] = () => jsonResponse({ e
   const restarts = { n: 0 };
   const ctx: BotCtx = {
     db: h.db, settings: h.settings, update: h.update, secrets, budget: h.budget, fetch,
+    pageFetch: extra.pageFetch ?? (async () => { throw new Error('нет сети'); }),
+    imap: extra.imap ?? (() => { throw new Error('IMAP не должен вызываться'); }),
     pairing: { code: CODE, limiter: new FailLimiter() },
     send: async (chatId, r) => { sent.push({ chatId, r }); },
     jobs: () => [], state, restart: () => { restarts.n++; },
@@ -182,7 +184,7 @@ describe('поиск и лиды из бота', () => {
     await t.say('/leads');
     expect(t.sent).toHaveLength(2);
     expect(t.sent[0]!.r.text).toMatch(/OpenStreetMap/);
-    expect(t.sent[0]!.r.buttons![0]!.map((b) => b.data)).toEqual([expect.stringMatching(/^lead:snooze:\d+$/), expect.stringMatching(/^lead:dismiss:\d+$/)]);
+    expect(t.sent[0]!.r.buttons!.flat().map((b) => b.data)).toEqual([expect.stringMatching(/^lead:letter:\d+$/), expect.stringMatching(/^lead:snooze:\d+$/), expect.stringMatching(/^lead:dismiss:\d+$/)]);
     const id = listLeads(t.db)[0]!.id;
     const d = await handleCallback(t.ctx, OWNER, `lead:dismiss:${id}`);
     expect(d[0]).toMatchObject({ toast: 'Отклонено', clearButtons: true });

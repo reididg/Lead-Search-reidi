@@ -85,6 +85,35 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX idx_leads_status ON leads(status);
     `,
   },
+  {
+    id: 3,
+    name: 'analysis_letters',
+    sql: `
+      -- Контакт и статус юрлица. Письма холодной рассылкой можно слать только юрлицам (SIA, AS и т.п.).
+      ALTER TABLE leads ADD COLUMN email TEXT;
+      ALTER TABLE leads ADD COLUMN legal_state TEXT NOT NULL DEFAULT 'unknown' CHECK (legal_state IN ('unknown','entity','not_entity','confirmed'));
+      ALTER TABLE leads ADD COLUMN legal_name TEXT;
+      ALTER TABLE leads ADD COLUMN regcode TEXT;
+      CREATE TABLE lead_analysis (
+        lead_id INTEGER PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+        analyzed_at TEXT NOT NULL,
+        fetch_status TEXT NOT NULL CHECK (fetch_status IN ('ok','unreachable')),
+        score INTEGER NOT NULL,
+        facts TEXT NOT NULL,
+        issues TEXT NOT NULL
+      );
+      CREATE TABLE letters (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+        lang TEXT NOT NULL CHECK (lang IN ('lv','ru','en')),
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        draft_at TEXT
+      );
+      CREATE INDEX idx_letters_lead ON letters(lead_id);
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {

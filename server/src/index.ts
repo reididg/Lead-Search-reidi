@@ -15,6 +15,11 @@ import { leadButtons, leadText, viewFromLead } from './bot/format.js';
 import type { FetchFn } from './sources/types.js';
 import { createBackup, restoreFrom, stateHash } from './backup.js';
 import { downloadBackup, uploadBackup } from './bot/backup-telegram.js';
+import { pageFetch } from './pagefetch.js';
+import { realImap } from './mail.js';
+import { analyzeBatch } from './pipeline.js';
+import { getAnalysis } from './analyze.js';
+import { markNotified } from './leads.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
@@ -63,7 +68,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
     },
   });
   return {
-    db, settings, update: (p) => updateSettings(db, p), secrets, budget, fetch: fetchFn,
+    db, settings, update: (p) => updateSettings(db, p), secrets, budget, fetch: fetchFn, pageFetch, imap: realImap,
     pairing: { code: pairingCode, limiter: new FailLimiter() },
     runSearch: () => runSearch(searchDeps()),
     send, jobs: () => scheduler.list(), state,
@@ -87,6 +92,20 @@ scheduler.register({
     } finally {
       state.searching = false;
     }
+  },
+});
+// Проверка сайтов: небольшими порциями, чтобы не нагружать чужие серверы и бесплатный хостинг.
+scheduler.register({
+  name: 'analyze', intervalSeconds: 300,
+  run: async () => {
+    const n = await analyzeBatch({ db, pageFetch, fetch: fetchFn, settings }, 5, async ({ lead, analysis }) => {
+      const owner = settings().telegram.ownerId, nt = settings().notify;
+      if (owner === null || lead.notified_at || lead.status !== 'new' || analysis.score < nt.leadScoreThreshold) return;
+      const silent = isQuietHours(new Date(), nt.quietFrom, nt.quietTo, config.TZ);
+      await tg.send(owner, { text: leadText(lead, viewFromLead(lead), getAnalysis(db, lead.id)), buttons: leadButtons(lead.id), silent });
+      markNotified(db, lead.id);
+    });
+    if (n) log(`Проверено сайтов: ${n}`);
   },
 });
 // --- Резервная копия в Telegram (для серверов с временной памятью) ---

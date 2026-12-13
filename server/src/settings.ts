@@ -8,6 +8,8 @@ export const settingsSchema = z.object({
   portfolioUrl: z.string().url().or(z.literal('')).default(''),
   senderName: z.string().min(1).max(80).default('Aleksejs Berkmans'),
   defaultLanguage: z.enum(['lv', 'ru', 'en']).default('lv'),
+  /** Модель Gemini для писем. Если она исчезнет, бот сам подберёт доступную flash-модель. */
+  geminiModel: z.string().regex(/^gemini-[\w.-]{2,40}$/).default('gemini-2.5-flash'),
   budget: z
     .object({
       monthlyEurCap: z.number().min(0).max(1000).default(15),

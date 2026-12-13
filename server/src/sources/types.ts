@@ -6,6 +6,7 @@ export interface Candidate {
   name: string;
   website?: string;
   phone?: string;
+  email?: string;
   address?: string;
 }
 

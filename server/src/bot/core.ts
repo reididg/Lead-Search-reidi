@@ -11,6 +11,9 @@ import { fetchGoogleDetails } from '../sources/google.js';
 import type { FetchFn } from '../sources/types.js';
 import type { SearchReport } from '../search.js';
 import { esc, leadButtons, leadText, viewFromLead } from './format.js';
+import { getAnalysis, type PageFetchFn } from '../analyze.js';
+import type { ImapFactory } from '../mail.js';
+import { analyzeCmd, editCmd, emailCmd, legalCmd, makeDraft, makeLetter, statusCb } from './outreach.js';
 
 export interface Button { text: string; data: string }
 export interface Reply {
@@ -30,6 +33,8 @@ export interface BotCtx {
   secrets: SecretStore;
   budget: BudgetGuard;
   fetch: FetchFn;
+  pageFetch: PageFetchFn;
+  imap: ImapFactory;
   pairing: { code: string; limiter: FailLimiter };
   runSearch: () => Promise<SearchReport>;
   send: (chatId: number, r: Reply) => Promise<void>;
@@ -61,6 +66,10 @@ export const HELP = [
   '/leads: новые лиды',
   '/budget: расходы и лимиты',
   '/set: настройки (список: /set)',
+  '/letter 12 [lv|ru|en]: составить письмо для лида',
+  '/analyze 12: проверить сайт лида',
+  '/email 12 адрес: указать почту, /legal 12 yes: подтвердить юрлицо',
+  '/subject 12 текст, /body 12 текст: править письмо',
   '/delete 12: удалить лид и данные о нём',
   '/update: перезапуск и обновление до новой версии',
 ].join('\n');
@@ -92,6 +101,11 @@ export async function handleText(c: BotCtx, chatId: number, rawText: string): Pr
     case 'budget': return [{ text: budgetText(c) }];
     case 'set': return set(c, arg);
     case 'delete': return del(c, arg);
+    case 'letter': { const [n, lang] = arg.split(/\s+/); return /^\d+$/.test(n ?? '') ? makeLetter(c, Number(n), lang?.toLowerCase()) : [{ text: 'Формат: /letter НОМЕР [lv|ru|en]' }]; }
+    case 'analyze': return analyzeCmd(c, arg, (l) => showLead(c, l));
+    case 'legal': return legalCmd(c, arg);
+    case 'email': return emailCmd(c, arg);
+    case 'subject': case 'body': return editCmd(c, cmd, arg);
     case 'update': c.restart(); return [{ text: 'Перезапускаюсь. Если бот работает как служба, он сам скачает новую версию. Подождите 1-3 минуты и отправьте /status.' }];
     default: return [{ text: 'Такой команды нет. /help' }];
   }
@@ -226,11 +240,11 @@ async function showLead(c: BotCtx, l: Lead): Promise<Reply> {
       return { text: `№${l.id}: не удалось подгрузить данные Google (${esc(why)}).`, buttons: leadButtons(l.id) };
     }
   }
-  return { text: leadText(l, viewFromLead(l, details)), buttons: leadButtons(l.id) };
+  return { text: leadText(l, viewFromLead(l, details), getAnalysis(c.db, l.id)), buttons: leadButtons(l.id) };
 }
 
 async function leads(c: BotCtx, chatId: number): Promise<Reply[]> {
-  const list = listLeads(c.db, { status: 'new', limit: 5 });
+  const list = listLeads(c.db, { status: 'new', limit: 5, minScore: c.settings().notify.leadScoreThreshold });
   if (!list.length) return [{ text: 'Новых лидов нет. Попробуйте /search.' }];
   for (const l of list) await c.send(chatId, await showLead(c, l));
   return [];
@@ -294,7 +308,7 @@ function del(c: BotCtx, arg: string): Reply[] {
 
 export async function handleCallback(c: BotCtx, chatId: number, data: string): Promise<Reply[]> {
   if (chatId !== c.settings().telegram.ownerId) return [];
-  const [kind, a, b] = data.split(':');
+  const [kind, a, b, d] = data.split(':');
   if (kind === 'cat' && a && categoryByKey(a)) {
     const sel = c.settings().selection.categories;
     const next = sel.includes(a) ? sel.filter((x) => x !== a) : [...sel, a];
@@ -306,6 +320,9 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string): P
     const id = Number(b);
     if (a === 'snooze') return setStatus(c.db, id, 'snoozed') ? [{ toast: 'Отложено', clearButtons: true }] : [{ toast: 'Лид не найден' }];
     if (a === 'dismiss') return setStatus(c.db, id, 'dismissed') ? [{ toast: 'Отклонено', clearButtons: true }] : [{ toast: 'Лид не найден' }];
+    if (a === 'letter') return makeLetter(c, id, d);
+    if (a === 'draft') return makeDraft(c, id);
+    if (a === 'st') return statusCb(c, id, d);
   }
   return [{ toast: 'Неизвестное действие' }];
 }
