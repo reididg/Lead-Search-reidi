@@ -5,7 +5,7 @@ import path from 'node:path';
 import { MIGRATIONS, type Db } from './db.js';
 
 /** Таблицы с пользовательскими данными. Планировщик (jobs) намеренно не копируется: он пересоздаётся сам. */
-export const BACKUP_TABLES = ['settings', 'secrets', 'search_targets', 'scans', 'leads', 'lead_analysis', 'letters', 'ads', 'usage_ledger'] as const;
+export const BACKUP_TABLES = ['settings', 'secrets', 'search_targets', 'scans', 'leads', 'lead_analysis', 'letters', 'concepts', 'ads', 'usage_ledger'] as const;
 
 /** Хеш содержимого: меняется только при изменении данных, а не при каждой работе планировщика. */
 export function stateHash(db: Db): string {

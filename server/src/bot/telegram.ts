@@ -1,4 +1,4 @@
-import { Bot, GrammyError, InlineKeyboard } from 'grammy';
+import { Bot, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import type { BotCtx, Reply } from './core.js';
 import { handleCallback, handleText, home } from './menu.js';
 
@@ -46,6 +46,10 @@ export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) =
 
   // Уведомления о лидах: отдельные сообщения без картинки.
   const send: BotCtx['send'] = async (chatId, r) => {
+    for (const [i, p] of (r.photos ?? []).entries()) {
+      const m = await bot.api.sendPhoto(chatId, new InputFile(p.data, `concept-${i + 1}.jpg`), { caption: p.caption, disable_notification: true });
+      ctx.update({ telegram: { keepIds: [...ctx.settings().telegram.keepIds, m.message_id].slice(-1000) } });
+    }
     if (!r.text) return;
     const m = await withPlainFallback((plain) => bot.api.sendMessage(chatId, plain ? stripTags(clip(r.text!)) : clip(r.text!), {
       ...(plain ? {} : { parse_mode: 'HTML' as const }), link_preview_options: { is_disabled: true }, reply_markup: toKeyboard(r), disable_notification: r.silent,

@@ -11,6 +11,7 @@ import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
+import { generateConcept, getConcept, SHOT, takeScreenshot, type ShotKind } from '../concept.js';
 
 const LANGS: Lang[] = ['lv', 'ru', 'en'];
 /** Язык сообщения: явный выбор кнопкой, иначе настройка, а в режиме «авто» выбор по сайту и названию компании. */
@@ -321,4 +322,61 @@ export async function makeReminder(c: BotCtx, id: number, kind: RemindKind, lang
   } catch (e) {
     return back2(`Не получилось составить напоминание: ${esc(e instanceof LlmError || e instanceof Error ? e.message : 'ошибка')}`);
   }
+}
+
+// ---------- Концепт сайта ----------
+
+export interface ConceptResult { screen: Reply; photos: NonNullable<Reply['photos']> }
+
+/**
+ * Концепт первой страницы: модель рисует HTML, бот хранит его и отдаёт по подписанной ссылке,
+ * а скриншоты (десктоп и телефон) снимает бесплатный сервис Microlink и бот присылает их в чат.
+ * Название бизнеса из Google в концепт не подставляется (данные Google в базе не хранятся).
+ */
+export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (r: Reply) => Promise<void>, chatId: number): Promise<Reply> {
+  const lead = getLead(c.db, id);
+  const err = (text: string): Reply => ({ text: `<b>Концепт</b>\n${text}`, image: 'letter', buttons: [back(id)] });
+  if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
+  if (lead.status === 'declined' || lead.status === 'noreply') return err(`№${id}: больше ничего не предлагаем.`);
+  const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
+  let concept = getConcept(c.db, id);
+  if ((fresh || !concept) && !apiKey) return err('Нужен ключ Gemini: меню «Ключи».');
+  if (!c.conceptUrl) return err('Нужен публичный адрес сервиса (на Render он задаётся сам). Концепт без него показать нельзя.');
+  if (fresh || !concept) {
+    await emit({ text: '<b>Концепт</b>\nПридумываю дизайн, обычно 1-2 минуты. Потом сниму десктоп и телефон.', image: 'letter', buttons: [] });
+    const { lang } = resolveLang(c, lead);
+    try {
+      concept = await generateConcept(
+        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); } },
+        lead, getAnalysis(c.db, id), lang,
+      );
+    } catch (e) {
+      return err(`Не получилось придумать концепт: ${esc(e instanceof Error ? e.message : 'ошибка')}`);
+    }
+  } else {
+    await emit({ text: '<b>Концепт</b>\nСнимаю скриншоты готового концепта…', image: 'letter', buttons: [] });
+  }
+  const url = c.conceptUrl({ lead_id: id, created_at: concept.created_at });
+  if (!url) return err('Нужен публичный адрес сервиса.');
+  const kinds: ShotKind[] = ['desktop', 'mobile'];
+  const shots = await Promise.allSettled(kinds.map((k) => takeScreenshot(c.fetch, url, k)));
+  const photos: NonNullable<Reply['photos']> = [];
+  const problems: string[] = [];
+  shots.forEach((r, i) => {
+    if (r.status === 'fulfilled') photos.push({ data: r.value, caption: `${SHOT[kinds[i]!].label}${lead.name ? `: ${lead.name}` : ''}` });
+    else problems.push(`${SHOT[kinds[i]!].label}: ${r.reason instanceof Error ? r.reason.message : 'ошибка'}`);
+  });
+  if (photos.length) await c.send(chatId, { photos });
+  const lines = [
+    `<b>Концепт для №${id}${lead.name ? `, ${esc(lead.name)}` : ''}</b> (${concept.lang.toUpperCase()})`,
+    photos.length ? `Скриншоты (${photos.length}) пришли в чат отдельными сообщениями: сохраните их и приложите к сообщению в WhatsApp или к письму.` : 'Скриншоты снять не вышло, но страницу можно открыть и снять экран самому.',
+    ...problems.map((p) => `⚠ ${esc(p)}`),
+    ...(lead.name ? [] : ['Название бизнеса в концепт не подставлено (его хранит только Google), вместо него нейтральная надпись.']),
+    '',
+    '<i>Кнопка «Открыть страницу» показывает концепт вживую, ссылку можно отправить клиенту. «Новый вариант» придумает другой дизайн.</i>',
+  ];
+  return {
+    text: lines.join('\n'), image: 'letter',
+    buttons: [[{ text: 'Открыть страницу', url }], [{ text: 'Снять скриншоты заново', data: `cc:${id}` }, { text: 'Новый вариант', data: `ccn:${id}` }], back(id)],
+  };
 }

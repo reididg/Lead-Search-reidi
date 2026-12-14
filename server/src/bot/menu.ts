@@ -10,7 +10,7 @@ import { listTextModels } from '../llm.js';
 import { esc, checkPairing, HELP_TEXT, KEY_DEFS, saveKey, statusText, type BotCtx, type Pending, type Reply } from './core.js';
 import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn, type Sc } from './format.js';
 import { adCount, adFirst, adNeighbor, adPosition, fetchChannel, getAd, insertAd, parseChannelName, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
-import { makeDraft, makeLetter, makeReminder, makeWa, pipe, showLetter, showReminder, showWa } from './outreach.js';
+import { makeConcept, makeDraft, makeLetter, makeReminder, makeWa, pipe, showLetter, showReminder, showWa } from './outreach.js';
 
 export type Emit = (r: Reply) => Promise<void>;
 const noEmit: Emit = async () => {};
@@ -386,6 +386,10 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       if (b === undefined && latestLetter(c.db, id, 'wa')) return [showWa(c, id)];
       await emit({ text: 'Составляю сообщение…', image: 'letter', buttons: [] });
       return [await makeWa(c, id, b)];
+    }
+    case 'cc': case 'ccn': {
+      if (id === null) return [];
+      return [await makeConcept(c, id, kind === 'ccn', emit, chatId)];
     }
     case 'dr': {
       if (id === null) return [];

@@ -247,6 +247,19 @@ export const MIGRATIONS: { id: number; name: string; sql: string; rebuild?: bool
       CREATE INDEX idx_letters_lead ON letters(lead_id);
     `,
   },
+  {
+    id: 9,
+    name: 'concepts',
+    sql: `
+      -- Первый концепт сайта (одна HTML-страница, сделанная моделью). Скриншоты не хранятся, их снимают заново по ссылке.
+      CREATE TABLE concepts (
+        lead_id INTEGER PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+        html TEXT NOT NULL,
+        lang TEXT NOT NULL CHECK (lang IN ('lv','ru','en')),
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {

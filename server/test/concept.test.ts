@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { jsonResponse } from './helpers.js';
+import { setupBot, paired, screen, GEM } from './botharness.js';
+import { ingest } from '../src/leads.js';
+import { conceptUrl, getConcept, handleConceptRequest, sanitizeConcept, screenshotApiUrl, CONCEPT_CSP } from '../src/concept.js';
+import { buildConceptPrompt } from '../src/concept.js';
+import type { Candidate } from '../src/sources/types.js';
+
+const NOW = new Date('2026-12-13T10:00:00Z');
+const cand = (o: Partial<Candidate> & { ref: string; name: string }): Candidate => ({ source: 'osm', city: 'Rīga', category: 'cafe', ...o });
+const PAGE = `<!doctype html><html><head><title>x</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne"><link rel="stylesheet" href="https://evil.example/x.css"><style>@import url("https://evil.example/a.css");body{background:url(https://evil.example/p.png)}h1{font-size:12vw}</style></head><body onload="x()"><script>alert(1)</script><h1 onclick="y()">Kafe — rīts</h1><a href="https://evil.example">x</a><a href="javascript:alert(1)">y</a><iframe src="https://evil.example"></iframe><p>${'Teksts '.repeat(300)}</p></body></html>`;
+const ok = (html: string) => ({ candidates: [{ content: { parts: [{ text: '```html\n' + html + '\n```' }] }, finishReason: 'STOP' }] });
+const image = () => ({ ok: true, status: 200, text: async () => '', json: async () => ({}), arrayBuffer: async () => new Uint8Array(5000).buffer, headers: { get: () => 'image/jpeg' } });
+
+function setup(handler?: (url: string) => ReturnType<typeof jsonResponse> | ReturnType<typeof image>) {
+  const t = setupBot((url) => {
+    if (handler) { const r = handler(url); if (r) return r as ReturnType<typeof jsonResponse>; }
+    if (url.includes('generativelanguage')) return jsonResponse(ok(PAGE));
+    if (url.includes('api.microlink.io')) return image() as unknown as ReturnType<typeof jsonResponse>;
+    return jsonResponse({}, 404);
+  });
+  t.ctx.conceptUrl = (c) => conceptUrl('https://bot.onrender.com', t.secrets, c);
+  const r = ingest(t.db, cand({ ref: 'node/1', name: 'Kafe', phone: '+371 26123456' }), NOW);
+  return { ...t, id: (r as { id: number }).id };
+}
+
+describe('концепт сайта', () => {
+  it('очистка убирает скрипты, чужие ресурсы и обработчики, оставляя шрифты', () => {
+    const h = sanitizeConcept(PAGE, 'lv');
+    expect(h).not.toMatch(/<script|<iframe|onload|onclick|evil\.example|javascript:/i);
+    expect(h).toContain('fonts.googleapis.com');
+    expect(h).toContain('lang="lv"');
+    expect(h).toContain('viewport');
+    expect(/[—–]/.test(h)).toBe(false);
+    expect(() => sanitizeConcept('просто текст', 'lv')).toThrow(/неполную/);
+  });
+  it('промпт: без Google-данных, с типом бизнеса и запретом выдумок', () => {
+    const t = setup();
+    const lead = t.db.prepare('SELECT * FROM leads WHERE id = ?').get(t.id) as never;
+    const p = buildConceptPrompt(lead, undefined, 'lv');
+    expect(p).toContain('Latvian');
+    expect(p).toContain('Kafe');
+    expect(p).toMatch(/NEVER invent/);
+    expect(p).toMatch(/No JavaScript/);
+  });
+  it('кнопка «Концепт» на карточке лида', async () => {
+    const t = setup(); await paired(t);
+    const card = screen(await t.cb(`ld:${t.id}:n`));
+    expect((card.buttons ?? []).flat().some((b) => b.data === `cc:${t.id}`)).toBe(true);
+  });
+  it('создаёт концепт, снимает два скриншота и присылает их в чат', async () => {
+    const t = setup(); await paired(t); t.secrets.set('gemini_api_key', GEM);
+    const r = screen(await t.cb(`cc:${t.id}`));
+    expect(r.text).toContain('Скриншоты (2)');
+    const c = getConcept(t.db, t.id)!;
+    expect(c.html).not.toContain('<script');
+    const photos = t.sent.flatMap((s) => s.r.photos ?? []);
+    expect(photos.map((p) => p.caption)).toEqual(['Десктоп: Kafe', 'Телефон: Kafe']);
+    const shots = t.fetch.calls.filter((x) => x.url.includes('api.microlink.io')).map((x) => decodeURIComponent(x.url));
+    expect(shots).toHaveLength(2);
+    expect(shots.some((u) => u.includes('viewport.width=1440'))).toBe(true);
+    expect(shots.some((u) => u.includes('viewport.width=390') && u.includes('viewport.isMobile=true'))).toBe(true);
+    expect(shots[0]).toContain('https://bot.onrender.com/c/' + t.id + '?t=');
+    expect((r.buttons ?? []).flat().some((b) => b.url?.startsWith('https://bot.onrender.com/c/'))).toBe(true);
+  });
+  it('повторное нажатие не вызывает Gemini, «Новый вариант» вызывает', async () => {
+    const t = setup(); await paired(t); t.secrets.set('gemini_api_key', GEM);
+    const gem = () => t.fetch.calls.filter((c) => c.url.includes('generativelanguage')).length;
+    await t.cb(`cc:${t.id}`);
+    const n = gem();
+    await t.cb(`cc:${t.id}`);
+    expect(gem()).toBe(n);
+    await t.cb(`ccn:${t.id}`);
+    expect(gem()).toBeGreaterThan(n);
+  });
+  it('страница отдаётся только с правильной подписью и без концепта даёт 404', async () => {
+    const t = setup(); await paired(t); t.secrets.set('gemini_api_key', GEM);
+    expect(handleConceptRequest(t.db, t.secrets, `/c/${t.id}?t=${'0'.repeat(24)}`)!.status).toBe(404);
+    await t.cb(`cc:${t.id}`);
+    const url = new URL(t.ctx.conceptUrl!({ lead_id: t.id, created_at: getConcept(t.db, t.id)!.created_at })!);
+    const ok1 = handleConceptRequest(t.db, t.secrets, url.pathname + url.search)!;
+    expect(ok1.status).toBe(200);
+    expect(ok1.html).toContain('<h1');
+    expect(handleConceptRequest(t.db, t.secrets, `/c/${t.id + 1}?t=${url.searchParams.get('t')}`)!.status).toBe(404);
+    expect(handleConceptRequest(t.db, t.secrets, '/x')).toBeNull();
+    expect(CONCEPT_CSP).toContain("default-src 'none'");
+  });
+  it('сервис скриншотов отказал: концепт остаётся, ошибка объяснена', async () => {
+    const t = setup((url) => (url.includes('api.microlink.io') ? ({ ok: false, status: 429, text: async () => '{}', json: async () => ({}), headers: { get: () => 'application/json' } } as never) : (undefined as never)));
+    await paired(t); t.secrets.set('gemini_api_key', GEM);
+    const r = screen(await t.cb(`cc:${t.id}`));
+    expect(r.text).toMatch(/лимит/);
+    expect(getConcept(t.db, t.id)).toBeDefined();
+    expect(t.sent.flatMap((s) => s.r.photos ?? [])).toHaveLength(0);
+  });
+  it('без ключа Gemini и без публичного адреса понятные ответы', async () => {
+    const t = setup(); await paired(t);
+    expect(screen(await t.cb(`cc:${t.id}`)).text).toMatch(/ключ Gemini/);
+    t.secrets.set('gemini_api_key', GEM);
+    t.ctx.conceptUrl = undefined;
+    expect(screen(await t.cb(`cc:${t.id}`)).text).toMatch(/публичный адрес/);
+  });
+  it('«Ответа нет» стирает и концепт', async () => {
+    const t = setup(); await paired(t); t.secrets.set('gemini_api_key', GEM);
+    await t.cb(`cc:${t.id}`);
+    await t.cb(`st:${t.id}:sent:n`); await t.cb(`st:${t.id}:reminded:s`);
+    await t.cb(`nr:${t.id}`); await t.cb(`nry:${t.id}`);
+    expect(getConcept(t.db, t.id)).toBeUndefined();
+  });
+  it('адрес скриншота кодирует страницу', () => {
+    const u = screenshotApiUrl('https://a.onrender.com/c/1?t=abc&r=5', 'desktop');
+    expect(u.startsWith('https://api.microlink.io/?')).toBe(true);
+    expect(new URL(u).searchParams.get('url')).toBe('https://a.onrender.com/c/1?t=abc&r=5');
+    expect(new URL(u).searchParams.get('embed')).toBe('screenshot.url');
+  });
+});

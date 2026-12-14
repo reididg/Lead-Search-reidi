@@ -92,3 +92,32 @@ export async function generateJson(fetchFn: FetchFn, apiKey: string, model: stri
     throw new LlmError(`Gemini вернул ответ не в том формате (${why}), попробуйте ещё раз`);
   }
 }
+
+/** Обычный текстовый ответ (для HTML-концепта). Долгий запрос: большой лимит токенов и 150 секунд на ответ. */
+export async function generateText(fetchFn: FetchFn, apiKey: string, model: string, prompt: string, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<string> {
+  const call = async (withThinkingOff: boolean) => {
+    const generationConfig: Record<string, unknown> = { temperature: 0.9, maxOutputTokens: opts.maxTokens ?? 30000 };
+    if (withThinkingOff) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    return fetchFn(`${BASE}/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 150_000),
+    });
+  };
+  let res;
+  try {
+    res = await call(true);
+    if (res.status === 400) res = await call(false);
+  } catch (e) {
+    throw new LlmError(e instanceof Error && e.name === 'TimeoutError' ? 'Gemini не ответил за 150 с' : 'нет связи с Gemini');
+  }
+  if (!res.ok) throw new LlmError(explain(res.status), res.status);
+  const j = (await res.json()) as GeminiResponse;
+  if (j.promptFeedback?.blockReason) throw new LlmError(`Gemini отклонил запрос (${j.promptFeedback.blockReason})`);
+  const cand = j.candidates?.[0];
+  const text = (cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
+  if (!text.trim()) throw new LlmError('Gemini вернул пустой ответ, попробуйте ещё раз');
+  if (cand?.finishReason === 'MAX_TOKENS') throw new LlmError('Ответ Gemini обрезан по длине, попробуйте ещё раз');
+  return text;
+}

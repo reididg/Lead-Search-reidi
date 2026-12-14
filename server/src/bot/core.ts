@@ -19,6 +19,8 @@ export interface Reply {
   image?: string;
   toast?: string;             // короткое всплывающее сообщение
   silent?: boolean;
+  /** Картинки, которые бот присылает отдельными сообщениями (скриншоты концепта). */
+  photos?: { data: Buffer; caption?: string }[];
 }
 
 /** Что бот ждёт от владельца следующим сообщением (ввод города, ключа, текста письма и т.п.). */
@@ -41,6 +43,8 @@ export interface BotCtx {
   runSearch: (opts?: { force?: boolean }) => Promise<SearchReport>;
   /** Адрес страницы, которая открывает письмо в почте (нужен публичный адрес сервиса). */
   mailUrl?: (letterId: number) => string | undefined;
+  /** Адрес страницы концепта сайта (нужен публичный адрес сервиса). */
+  conceptUrl?: (c: { lead_id: number; created_at: string }) => string | undefined;
   /** Отправка отдельного сообщения. Используется только для уведомлений о новых лидах. */
   send: (chatId: number, r: Reply) => Promise<void>;
   jobs: () => unknown[];

@@ -116,6 +116,7 @@ export function setStatus(db: Db, id: number, status: LeadStatus, now = new Date
 export function markNoReply(db: Db, id: number, now = new Date()): boolean {
   return db.transaction(() => {
     db.prepare('DELETE FROM letters WHERE lead_id = ?').run(id);
+    db.prepare('DELETE FROM concepts WHERE lead_id = ?').run(id);
     db.prepare('DELETE FROM lead_analysis WHERE lead_id = ?').run(id);
     return db.prepare(
       `UPDATE leads SET status = 'noreply', name = NULL, website = NULL, phone = NULL, address = NULL, email = NULL, whatsapp = NULL, wa_basis = NULL,

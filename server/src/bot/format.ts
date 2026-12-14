@@ -66,6 +66,7 @@ export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'email' | 'web_sta
   const id = l.id;
   const rows: Btn[][] = [navButtons(sc, id)];
   if (sc === 's') {
+    rows.push([{ text: 'Концепт сайта', data: `cc:${id}` }]);
     if (l.whatsapp) rows.push([{ text: 'Напоминание в WhatsApp', data: `rw:${id}` }]);
     if (l.email) rows.push([{ text: 'Напоминание на почту', data: `rl:${id}` }]);
     rows.push([{ text: 'Поступил ответ', data: `st:${id}:replied:s` }]);
@@ -82,6 +83,7 @@ export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'email' | 'web_sta
     return rows;
   }
   if (l.whatsapp) rows.push([{ text: 'Сообщение в WhatsApp', data: `wa:${id}` }], [{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
+  rows.push([{ text: 'Концепт сайта (скриншоты)', data: `cc:${id}` }]);
   rows.push([{ text: 'Составить письмо', data: `lt:${id}` }, { text: 'Отправил', data: `st:${id}:sent:${sc}` }]);
   if (l.web_state === 'site') rows.push([{ text: 'Проверить сайт заново', data: `an:${id}` }]);
   rows.push([{ text: 'Отклонить', data: `dm:${id}:${sc}` }, { text: 'Удалить данные', data: `rm:${id}` }]);

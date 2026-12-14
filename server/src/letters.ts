@@ -130,7 +130,7 @@ const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * Запрос к Gemini. 503/5xx (сервер перегружен): повторяет ту же модель с паузой, потом пробует запасные.
  * 429 (лимит): сразу пробует запасную модель. 404 (модели больше нет): берёт актуальную flash-модель и запоминает её.
  */
-async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
+export async function withModels<T>(d: LetterDeps, call: (model: string) => Promise<T>): Promise<T> {
   const sleep = d.sleep ?? realSleep;
   const main = d.settings().geminiModel;
   const queue = [main];
@@ -143,7 +143,7 @@ async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
     const model = queue[i]!;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return await generateJson(d.fetch, d.apiKey, model, prompt);
+        return await call(model);
       } catch (e) {
         lastErr = e;
         if (!(e instanceof LlmError)) throw e;
@@ -175,6 +175,10 @@ async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
     throw new LlmError(`Gemini сейчас перегружен (503), я пробовал: ${[...new Set(tried)].join(', ')}. Нажмите ещё раз через минуту`, lastErr.status);
   }
   throw lastErr;
+}
+
+async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
+  return withModels(d, (model) => generateJson(d.fetch, d.apiKey, model, prompt));
 }
 
 export async function generateLetter(d: LetterDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<Letter> {

@@ -24,6 +24,7 @@ import { esc } from './bot/core.js';
 import { markAdsNotified, refreshAds, seedChannels, unnotifiedAds } from './ads.js';
 import { ensureContacts, isContactable, markNotified } from './leads.js';
 import { handleMailRequest, mailUrl } from './mailpage.js';
+import { CONCEPT_CSP, conceptUrl, handleConceptRequest } from './concept.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
@@ -43,6 +44,10 @@ const web = config.PORT ? http.createServer((req, res) => {
   if (req.method === 'GET' && (req.url ?? '').startsWith('/m/')) {
     const page = handleMailRequest(db, secrets, req.url ?? '');
     if (page) { res.statusCode = page.status; res.setHeader('content-type', 'text/html; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer'); res.end(page.html); return; }
+  }
+  if (req.method === 'GET' && (req.url ?? '').startsWith('/c/')) {
+    const page = handleConceptRequest(db, secrets, req.url ?? '');
+    if (page) { res.statusCode = page.status; res.setHeader('content-type', 'text/html; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer'); res.setHeader('x-robots-tag', 'noindex, nofollow'); res.setHeader('content-security-policy', CONCEPT_CSP); res.end(page.html); return; }
   }
   res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok');
 }).listen(config.PORT, '0.0.0.0') : null;
@@ -97,6 +102,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
     pairing: { code: pairingCode, limiter: new FailLimiter() },
     runSearch: (opts) => runSearch(searchDeps(), opts),
     mailUrl: (id) => (publicBase ? mailUrl(publicBase, secrets, id) : undefined),
+    conceptUrl: (c) => (publicBase ? conceptUrl(publicBase, secrets, c) : undefined),
     send, jobs: () => scheduler.list(), state, pending, notices,
     // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
     restart: () => { setTimeout(() => void shutdown('/update'), 2000); },
