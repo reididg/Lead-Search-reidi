@@ -23,7 +23,7 @@ export interface Reply {
 
 /** Что бот ждёт от владельца следующим сообщением (ввод города, ключа, текста письма и т.п.). */
 export interface Pending {
-  kind: 'city' | 'ad' | 'chan' | 'key' | 'email' | 'subject' | 'body' | 'wabody' | 'portfolio';
+  kind: 'city' | 'ad' | 'chan' | 'key' | 'email' | 'subject' | 'body' | 'wabody' | 'rebody' | 'portfolio';
   alias?: string;   // для ключей
   id?: number;      // для писем и почты
 }
@@ -102,6 +102,8 @@ export const HELP_TEXT = [
   '2. «Искать сейчас» или подождите: бот ищет сам раз в несколько часов и присылает уведомление о новом лиде.',
   '3. «Новые лиды»: листайте кнопками, откройте WhatsApp или составьте письмо.',
   '4. Письмо уходит в черновики Gmail, отправляете вы сами. Писать можно только юрлицам (SIA, AS и т.п.).',
+  '5. Отправили письмо или сообщение: нажмите «Отправил», лид уйдёт в «Отправленные». Через 3 дня там появится отметка «Пора напомнить», бот составит напоминание.',
+  '6. После напоминания лид переходит в «Напоминания»: нажмите «Поступил ответ» (лид уйдёт в «Выполнено») или «Ответа нет» (лид удалится и больше не появится при поиске).',
   '',
   'Ключи и пароли хранятся зашифрованными, а сообщение с ключом бот сразу удаляет.',
 ].join('\n');
@@ -121,6 +123,8 @@ export function statusText(c: BotCtx): string {
     `Последний прогон: ${lastScan.t ?? 'ещё не было'}`,
     `Лидов с почтой или WhatsApp: ${browseCount(c.db, 'all', s.notify.leadScoreThreshold)}`,
     `Новых ${st.byStatus.new ?? 0}, отложено ${st.byStatus.snoozed ?? 0}, отклонено ${st.byStatus.dismissed ?? 0}`,
+    `Воронка: отправлено ${st.byStatus.sent ?? 0}, напоминаний ${st.byStatus.reminded ?? 0}, ответили ${st.byStatus.replied ?? 0}, без ответа ${st.byStatus.noreply ?? 0}, отказов ${st.byStatus.declined ?? 0}`,
+    ...((st.byStatus.replied ?? 0) + (st.byStatus.noreply ?? 0) > 0 ? [`Ответили ${Math.round(((st.byStatus.replied ?? 0) / ((st.byStatus.replied ?? 0) + (st.byStatus.noreply ?? 0))) * 100)}% от завершённых (ответили и без ответа)`] : []),
     `Без сайта ${st.byState.none ?? 0}, соцсеть ${st.byState.social ?? 0}, сайт (анализ) ${st.byState.site ?? 0}`,
     '',
     '<b>Лимиты</b>',

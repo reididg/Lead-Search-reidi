@@ -29,6 +29,9 @@ const motifs = {
   letter: `<g ${W}><rect x="40" y="110" width="420" height="290"/><polyline points="40,110 250,285 460,110"/><line x1="40" y1="400" x2="200" y2="250"/><line x1="460" y1="400" x2="300" y2="250"/></g><rect x="205" y="90" width="90" height="14" fill="#fff"/>`,
   help: `<g ${W}><circle cx="250" cy="250" r="200"/></g><text x="250" y="365" font-family="Inter" font-weight="900" font-size="300" fill="#fff" text-anchor="middle">?</text>`,
   done: `<g ${W}><circle cx="250" cy="250" r="200"/></g><polyline points="150,260 225,335 355,175" stroke="#fff" stroke-width="14" fill="none" stroke-linecap="square"/>`,
+  sent: `<g ${W}><rect x="40" y="140" width="270" height="200"/><polyline points="40,140 175,260 310,140"/></g><g stroke="#fff" stroke-width="3"><line x1="330" y1="240" x2="470" y2="240"/><line x1="350" y1="290" x2="440" y2="290"/><line x1="370" y1="190" x2="430" y2="190"/></g><polyline points="420,200 470,240 420,280" stroke="#fff" stroke-width="14" fill="none" stroke-linecap="square"/>`,
+  reminders: `<g ${W}><circle cx="250" cy="250" r="190"/><circle cx="250" cy="250" r="140"/></g><g stroke="#fff" stroke-width="14" stroke-linecap="square"><line x1="250" y1="250" x2="250" y2="130"/><line x1="250" y1="250" x2="335" y2="300"/></g><g fill="#fff"><rect x="242" y="76" width="16" height="30"/><rect x="242" y="394" width="16" height="30"/><rect x="76" y="242" width="30" height="16"/><rect x="394" y="242" width="30" height="16"/></g><circle cx="250" cy="250" r="16" fill="#fff"/>`,
+  finished: `<g ${W}><rect x="50" y="70" width="90" height="90" fill="#fff"/><rect x="50" y="205" width="90" height="90" fill="#fff"/><rect x="50" y="340" width="90" height="90"/></g><g stroke="#fff" stroke-width="3"><line x1="180" y1="115" x2="450" y2="115"/><line x1="180" y1="250" x2="400" y2="250"/><line x1="180" y1="385" x2="450" y2="385"/></g><g stroke="#0b0b0b" stroke-width="10" fill="none" stroke-linecap="square"><polyline points="68,115 90,138 124,92"/><polyline points="68,250 90,273 124,227"/></g>`,
   input: `<g ${W}><rect x="30" y="170" width="440" height="140"/></g><line x1="70" y1="240" x2="250" y2="240" stroke="#fff" stroke-width="3"/><rect x="262" y="205" width="12" height="70" fill="#fff"/><g stroke="#fff" stroke-width="3"><line x1="30" y1="380" x2="300" y2="380"/><line x1="30" y1="420" x2="200" y2="420"/></g>`,
 };
 
@@ -42,6 +45,9 @@ const screens = [
   ['settings', 'Настройки', 'Лимиты, язык, тихие часы'],
   ['keys', 'Ключи', 'Подключения и доступы'],
   ['status', 'Статус', 'Лимиты и расходы'],
+  ['sent', 'Отправленные', 'Ждём ответа, пора напомнить'],
+  ['reminders', 'Напоминания', 'Ответили или нет'],
+  ['finished', 'Выполнено', 'Лиды, которые ответили'],
   ['letter', 'Письмо', 'Текст и черновик в Gmail'],
   ['help', 'Помощь', 'Как это работает'],
   ['done', 'Готово', 'Действие выполнено'],
@@ -53,7 +59,7 @@ const html = (key, title, sub, i) => `<!doctype html><meta charset="utf-8"><styl
 .grid{position:absolute;inset:0;background-image:linear-gradient(#171717 1px,transparent 1px),linear-gradient(90deg,#171717 1px,transparent 1px);background-size:80px 80px}
 .top{position:absolute;left:64px;right:64px;top:48px;display:flex;justify-content:space-between;font-size:15px;font-weight:800;letter-spacing:.42em;color:#8c8c8c}
 .rule{position:absolute;left:64px;right:64px;top:88px;height:2px;background:#fff}
-.title{position:absolute;left:64px;bottom:128px;font-weight:900;font-size:${title.length > 8 ? 104 : 124}px;letter-spacing:-.045em;line-height:1}
+.title{position:absolute;left:64px;bottom:128px;font-weight:900;font-size:${title.length > 11 ? 84 : title.length > 8 ? 104 : 124}px;letter-spacing:-.045em;line-height:1}
 .sub{position:absolute;left:68px;bottom:70px;font-size:28px;font-weight:400;color:#a8a8a8;letter-spacing:.01em}
 .motif{position:absolute;right:64px;top:112px;width:500px;height:500px}
 .num{position:absolute;right:64px;bottom:44px;font-size:15px;font-weight:800;letter-spacing:.3em;color:#6e6e6e}

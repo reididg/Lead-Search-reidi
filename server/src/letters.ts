@@ -7,7 +7,7 @@ import { generateJson, LlmError, pickFlashModel } from './llm.js';
 import type { FetchFn } from './sources/types.js';
 
 export type Lang = 'lv' | 'ru' | 'en';
-export type Channel = 'email' | 'wa';
+export type Channel = 'email' | 'wa' | 'email_re' | 'wa_re';
 export interface Letter { id: number; lead_id: number; lang: Lang; subject: string; body: string; created_at: string; draft_at: string | null; channel: Channel }
 
 const LANG_NAME: Record<Lang, string> = { lv: 'Latvian', ru: 'Russian', en: 'English' };
@@ -161,6 +161,41 @@ export async function generateWaMessage(d: LetterDeps, lead: Lead, analysis: Sto
   const now = (d.now?.() ?? new Date()).toISOString();
   const r = d.db.prepare("INSERT INTO letters (lead_id, lang, subject, body, created_at, channel) VALUES (?,?,?,?,?,'wa')").run(lead.id, lang, '', body, now);
   return { id: Number(r.lastInsertRowid), lead_id: lead.id, lang, subject: '', body, created_at: now, draft_at: null, channel: 'wa' };
+}
+
+export function buildReminderPrompt(lead: Lead, lang: Lang, kind: 'wa' | 'email', days: number, firstSubject?: string): string {
+  const cat = categoryByKey(lead.category)?.label ?? lead.category;
+  return [
+    `You write a short, polite follow-up ${kind === 'wa' ? 'WhatsApp message' : 'email'} from a freelance web designer to a local business in Latvia.`,
+    `About ${days} day${days === 1 ? '' : 's'} ago the designer sent a first ${kind === 'wa' ? 'message' : 'email'} offering to make a simple modern website or to refresh the current one${firstSubject ? ` (subject: "${firstSubject}")` : ''}. There was no reply yet.`,
+    `Write in ${LANG_NAME[lang]}. Use the formal "you" form.`,
+    `Business: ${lead.name ?? 'the business'}, city: ${lead.city}, kind of business: ${cat}.`,
+    ``,
+    `Rules:`,
+    kind === 'wa' ? `- 2 short sentences, at most 200 characters in total.` : `- 40 to 80 words. Short greeting, address the company in general, not a named person.`,
+    `- Remind kindly about the earlier message, ask whether they had a chance to look at it, and offer to send examples. Do not repeat the whole offer.`,
+    `- No pressure, no urgency, no discounts, no invented facts, no numbers.`,
+    `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
+    `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
+    kind === 'wa' ? `Return JSON only: {"body": "the message text"}.` : `Return JSON only: {"subject": "max 60 characters", "body": "the email text"}.`,
+  ].join('\n');
+}
+
+/** Напоминание после первого сообщения. Тема письма продолжает первую («Re: …»), если она есть. */
+export async function generateReminder(d: LetterDeps, lead: Lead, lang: Lang, kind: 'wa' | 'email', days: number, firstSubject?: string): Promise<Letter> {
+  const raw = await askModel(d, buildReminderPrompt(lead, lang, kind, days, firstSubject));
+  const o = raw as { subject?: unknown; body?: unknown };
+  if (typeof o?.body !== 'string' || o.body.trim().length < 20) throw new LlmError('Gemini вернул пустой текст, попробуйте ещё раз');
+  if (o.body.length > (kind === 'wa' ? 320 : 900)) throw new LlmError('Текст получился слишком длинным, попробуйте ещё раз');
+  const s = d.settings();
+  const body = kind === 'wa' ? composeWa(o.body, lang, s) : composeFinal(o.body, lang, s);
+  const subject = kind === 'wa' ? '' : stripDashes(firstSubject ? `Re: ${firstSubject.replace(/^re:\s*/i, '')}` : typeof o.subject === 'string' ? o.subject : '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (kind === 'email' && !subject) throw new LlmError('Не получилось составить тему, попробуйте ещё раз');
+  if (hasBadDash(subject) || hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
+  const channel: Channel = kind === 'wa' ? 'wa_re' : 'email_re';
+  const now = (d.now?.() ?? new Date()).toISOString();
+  const r = d.db.prepare('INSERT INTO letters (lead_id, lang, subject, body, created_at, channel) VALUES (?,?,?,?,?,?)').run(lead.id, lang, subject, body, now, channel);
+  return { id: Number(r.lastInsertRowid), lead_id: lead.id, lang, subject, body, created_at: now, draft_at: null, channel };
 }
 
 export function latestLetter(db: Db, leadId: number, channel: Channel = 'email'): Letter | undefined {

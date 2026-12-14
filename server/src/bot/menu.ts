@@ -1,21 +1,23 @@
 import { BudgetExceeded } from '../budget.js';
 import { CATEGORIES, categoryByKey } from '../categories.js';
 import { cleanCity, syncTargets } from '../targets.js';
-import { browseCount, browseFirst, browseNeighbor, browsePosition, deleteLead, EMAIL_RE, getLead, setEmail, setLegal, setStatus, type Lead, type Scope } from '../leads.js';
+import { browseCount, browseFirst, browseNeighbor, browsePosition, deleteLead, EMAIL_RE, getLead, markNoReply, setEmail, setLegal, setStatus, type Lead, type LeadStatus, type Scope } from '../leads.js';
 import { fetchGoogleDetails } from '../sources/google.js';
 import { getAnalysis } from '../analyze.js';
 import { analyzeLead } from '../pipeline.js';
 import { editLetter, latestLetter } from '../letters.js';
 import { esc, checkPairing, HELP_TEXT, KEY_DEFS, saveKey, statusText, type BotCtx, type Pending, type Reply } from './core.js';
-import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn } from './format.js';
+import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn, type Sc } from './format.js';
 import { adCount, adFirst, adNeighbor, adPosition, fetchChannel, getAd, insertAd, parseChannelName, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
-import { makeDraft, makeLetter, makeWa, pipe, showLetter, showWa } from './outreach.js';
+import { makeDraft, makeLetter, makeReminder, makeWa, pipe, showLetter, showReminder, showWa } from './outreach.js';
 
 export type Emit = (r: Reply) => Promise<void>;
 const noEmit: Emit = async () => {};
 
-const SC: Record<'n' | 'a', Scope> = { n: 'new', a: 'all' };
-const scOf = (s?: string): 'n' | 'a' => (s === 'a' ? 'a' : 'n');
+const SC: Record<Sc, Scope> = { n: 'new', a: 'all', s: 'sent', r: 'reminded', f: 'done' };
+const SC_IMAGE: Record<Sc, string> = { n: 'leads', a: 'all', s: 'sent', r: 'reminders', f: 'finished' };
+const scOf = (s?: string): Sc => (s && s in SC ? (s as Sc) : 'n');
+const scForStatus = (st: LeadStatus): Sc => (st === 'new' ? 'n' : st === 'sent' ? 's' : st === 'reminded' ? 'r' : st === 'replied' ? 'f' : 'a');
 const th = (c: BotCtx) => c.settings().notify.leadScoreThreshold;
 const idOf = (s?: string) => (s && /^\d+$/.test(s) ? Number(s) : null);
 const pairs = (items: Btn[], per = 2): Btn[][] => Array.from({ length: Math.ceil(items.length / per) }, (_, i) => items.slice(i * per, i * per + per));
@@ -25,6 +27,8 @@ const pairs = (items: Btn[], per = 2): Btn[][] => Array.from({ length: Math.ceil
 export function home(c: BotCtx, extra?: string): Reply {
   const s = c.settings(), t = th(c);
   const newN = browseCount(c.db, 'new', t), allN = browseCount(c.db, 'all', t), adsN = adCount(c.db, 'n', new Date());
+  const sentN = browseCount(c.db, 'sent', t), remN = browseCount(c.db, 'reminded', t), doneN = browseCount(c.db, 'done', t);
+  const noreplyN = (c.db.prepare("SELECT COUNT(*) n FROM leads WHERE status = 'noreply'").get() as { n: number }).n;
   const last = (c.db.prepare('SELECT MAX(last_run_at) t FROM scans').get() as { t: string | null }).t;
   const notices = [...c.notices.splice(0), ...(extra ? [extra] : [])];
   const hints: string[] = [];
@@ -33,6 +37,7 @@ export function home(c: BotCtx, extra?: string): Reply {
   const lines = [
     '<b>LeadHunter</b>',
     `Новых лидов: <b>${newN}</b> · всего с контактами: ${allN}`,
+    ...(sentN + remN + doneN + noreplyN ? [`Отчёт: отправлено ${sentN}, напоминаний ${remN}, ответили ${doneN}, без ответа ${noreplyN}`] : []),
     `Последний поиск: ${last ? last.replace('T', ' ').slice(0, 16) + ' UTC' : 'ещё не было'}`,
     ...(notices.length ? ['', ...notices.map((n) => `<i>${n.startsWith('<') ? n : esc(n)}</i>`)] : []),
     ...(hints.length ? ['', ...hints.map(esc)] : []),
@@ -41,10 +46,11 @@ export function home(c: BotCtx, extra?: string): Reply {
     text: lines.join('\n'), image: 'home',
     buttons: [
       [{ text: `Новые лиды (${newN})`, data: 'l:n' }, { text: `Все лиды (${allN})`, data: 'l:a' }],
-      [{ text: `Объявления (${adsN})`, data: 'd:n' }, { text: 'Искать сейчас', data: 's' }],
-      [{ text: 'Города и категории', data: 'c' }, { text: 'Настройки', data: 'se' }],
-      [{ text: 'Ключи', data: 'k' }, { text: 'Статус и лимиты', data: 'su' }],
-      [{ text: 'Помощь', data: 'hp' }],
+      [{ text: `Отправленные (${sentN})`, data: 'l:s' }, { text: `Напоминания (${remN})`, data: 'l:r' }],
+      [{ text: `Выполнено (${doneN})`, data: 'l:f' }, { text: `Объявления (${adsN})`, data: 'd:n' }],
+      [{ text: 'Искать сейчас', data: 's' }, { text: 'Города и категории', data: 'c' }],
+      [{ text: 'Настройки', data: 'se' }, { text: 'Ключи', data: 'k' }],
+      [{ text: 'Статус и лимиты', data: 'su' }, { text: 'Помощь', data: 'hp' }],
     ],
   };
 }
@@ -53,48 +59,56 @@ const withMenu = (r: Reply): Reply => ({ ...r, buttons: [...(r.buttons ?? []), [
 
 // ---------- Лиды ----------
 
-async function cardFor(c: BotCtx, l: Lead, sc: 'n' | 'a'): Promise<Reply> {
+async function cardFor(c: BotCtx, l: Lead, sc: Sc): Promise<Reply> {
+  const image = SC_IMAGE[sc];
   let details;
   if (!l.name && l.google_place_id) {
     const key = c.secrets.get('google_places_key');
-    if (!key) return { text: `№${l.id}: данные Google, нужен ключ Google Places (меню «Ключи»), чтобы показать название.`, image: sc === 'n' ? 'leads' : 'all', buttons: leadButtons(l, sc) };
+    if (!key) return { text: `№${l.id}: данные Google, нужен ключ Google Places (меню «Ключи»), чтобы показать название.`, image, buttons: leadButtons(l, sc) };
     try {
       c.budget.reserve('places_details_enterprise');
       details = await fetchGoogleDetails(l.google_place_id, { fetch: c.fetch, apiKey: key });
     } catch (e) {
       const why = e instanceof BudgetExceeded ? e.reason : e instanceof Error ? e.message : 'ошибка';
-      return { text: `№${l.id}: не удалось подгрузить данные Google (${esc(why)}).`, image: sc === 'n' ? 'leads' : 'all', buttons: leadButtons(l, sc) };
+      return { text: `№${l.id}: не удалось подгрузить данные Google (${esc(why)}).`, image, buttons: leadButtons(l, sc) };
     }
   }
   const total = browseCount(c.db, SC[sc], th(c));
   const pos = browsePosition(c.db, SC[sc], th(c), l.id);
   const where = pos ? `<b>Лид ${pos} из ${total}</b>` : `<b>Всего в списке: ${total}</b>`;
-  return { text: `${leadText(l, viewFromLead(l, details), getAnalysis(c.db, l.id))}\n\n${where}`, image: sc === 'n' ? 'leads' : 'all', buttons: leadButtons(l, sc) };
+  return { text: `${leadText(l, viewFromLead(l, details), getAnalysis(c.db, l.id), new Date())}\n\n${where}`, image, buttons: leadButtons(l, sc) };
 }
 
-function emptyList(scope: Scope): Reply {
+const EMPTY: Record<Sc, string> = {
+  n: 'Новых лидов с контактами нет. Запустите поиск или посмотрите все найденные.',
+  a: 'Пока нет ни одного лида, у которого есть почта или WhatsApp. Запустите поиск.',
+  s: 'В «Отправленных» пока пусто. Когда отправите письмо или сообщение, нажмите у лида «Отправил»: он появится здесь, и через 3 дня бот подскажет, что пора напомнить.',
+  r: 'Напоминаний пока нет. Лид попадает сюда, когда вы отправили ему напоминание из раздела «Отправленные».',
+  f: 'Пока никто не ответил. Лиды, от которых пришёл ответ, окажутся здесь.',
+};
+
+function emptyList(sc: Sc): Reply {
   return {
-    text: scope === 'new' ? 'Новых лидов с контактами нет. Запустите поиск или посмотрите все найденные.' : 'Пока нет ни одного лида, у которого есть почта или WhatsApp. Запустите поиск.',
-    image: scope === 'new' ? 'leads' : 'all',
-    buttons: [[{ text: 'Искать сейчас', data: 's' }, { text: 'Все лиды', data: 'l:a' }], [MENU_BTN]],
+    text: EMPTY[sc], image: SC_IMAGE[sc],
+    buttons: sc === 'n' || sc === 'a' ? [[{ text: 'Искать сейчас', data: 's' }, { text: sc === 'n' ? 'Все лиды' : 'Новые лиды', data: sc === 'n' ? 'l:a' : 'l:n' }], [MENU_BTN]] : [[MENU_BTN]],
   };
 }
 
-async function browseStart(c: BotCtx, sc: 'n' | 'a'): Promise<Reply> {
+async function browseStart(c: BotCtx, sc: Sc): Promise<Reply> {
   const first = browseFirst(c.db, SC[sc], th(c));
-  return first ? cardFor(c, first, sc) : emptyList(SC[sc]);
+  return first ? cardFor(c, first, sc) : emptyList(sc);
 }
 
-async function openLead(c: BotCtx, id: number, sc?: 'n' | 'a', notice?: string): Promise<Reply> {
+async function openLead(c: BotCtx, id: number, sc?: Sc, notice?: string): Promise<Reply> {
   const l = getLead(c.db, id);
   if (!l) return home(c, 'Такого лида нет.');
-  const card = await cardFor(c, l, sc ?? (l.status === 'new' ? 'n' : 'a'));
+  const card = await cardFor(c, l, sc ?? scForStatus(l.status));
   return notice ? { ...card, text: `<i>${esc(notice)}</i>\n\n${card.text}` } : card;
 }
 
-async function afterAction(c: BotCtx, sc: 'n' | 'a', id: number, toast: string): Promise<Reply[]> {
+async function afterAction(c: BotCtx, sc: Sc, id: number, toast: string): Promise<Reply[]> {
   const next = browseNeighbor(c.db, SC[sc], th(c), id, 'older') ?? browseNeighbor(c.db, SC[sc], th(c), id, 'newer');
-  return [{ toast }, next ? await cardFor(c, next, sc) : emptyList(SC[sc])];
+  return [{ toast }, next ? await cardFor(c, next, sc) : emptyList(sc)];
 }
 
 // ---------- Объявления ----------
@@ -271,6 +285,23 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       return n ? [await cardFor(c, n, sc)] : [{ toast: dir === 'older' ? 'Это самый старый лид' : 'Это самый новый лид' }];
     }
     case 'ld': return id === null ? [{ toast: 'Не понял' }] : [await openLead(c, id, b ? scOf(b) : undefined)];
+    case 'nr': {
+      const l = id === null ? undefined : getLead(c.db, id);
+      if (id === null || !l) return [{ toast: 'Лид не найден' }];
+      return [{ image: 'help', text: `<b>Ответа нет: удалить лид №${id}?</b>\nНазвание, контакты, письма и анализ будут стёрты, лид пропадёт из всех списков и больше не появится при поиске. Это нельзя отменить.`, buttons: [[{ text: 'Да, ответа нет', data: `nry:${id}` }, { text: 'Отмена', data: `ld:${id}:r` }]] }];
+    }
+    case 'nry': {
+      if (id === null || !markNoReply(c.db, id)) return [{ toast: 'Лид не найден' }];
+      return afterAction(c, 'r', id, 'Лид удалён, больше не покажу');
+    }
+    case 'rw': case 'rl': {
+      if (id === null) return [];
+      const rk = kind === 'rw' ? 'wa' : 'email';
+      if (!getLead(c.db, id)) return [{ toast: 'Лид не найден' }];
+      if (b === undefined && latestLetter(c.db, id, rk === 'wa' ? 'wa_re' : 'email_re')) return [showReminder(c, id, rk)];
+      await emit({ text: 'Составляю напоминание…', image: 'letter', buttons: [] });
+      return [await makeReminder(c, id, rk, b)];
+    }
     case 'sn': case 'dm': {
       if (id === null) return [{ toast: 'Не понял' }];
       if (!setStatus(c.db, id, kind === 'sn' ? 'snoozed' : 'dismissed')) return [{ toast: 'Лид не найден' }];
@@ -340,10 +371,16 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     case 'dr': {
       if (id === null) return [];
       await emit({ text: 'Создаю черновик в Gmail…', image: 'letter', buttons: [] });
-      const r = await makeDraft(c, id);
+      const r = await makeDraft(c, id, b === 're' ? 'email_re' : 'email');
       return [...(r.toast ? [{ toast: r.toast }] : []), r.screen];
     }
     case 'ed': {
+      if (b === 'rw' || b === 'rl') {
+        const ch = b === 'rw' ? 'wa_re' : 'email_re';
+        if (id === null || !latestLetter(c.db, id, ch)) return [{ toast: 'Сначала составьте напоминание' }];
+        c.pending.set(chatId, { kind: 'rebody', id, alias: ch });
+        return [prompt('Новый текст напоминания', 'Пришлите текст целиком, вместе с подписью. Длинные и средние тире бот заменит на запятые.', `${b}:${id}`)];
+      }
       if (b === 'w') {
         const m = id === null ? undefined : latestLetter(c.db, id, 'wa');
         if (id === null || !m) return [{ toast: 'Сначала составьте сообщение' }];
@@ -364,6 +401,7 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       if (id === null || !getLead(c.db, id)) return [{ toast: 'Лид не найден' }];
       const yes = b?.[0] === 'y';
       setLegal(c.db, id, yes ? 'confirmed' : 'not_entity');
+      if (b === 'yrw' || b === 'yrl') return [{ toast: 'Отмечено: юрлицо' }, showReminder(c, id, b === 'yrw' ? 'wa' : 'email', 'Вы подтвердили, что это юрлицо. Ответственность за проверку на вас.')];
       if (b?.endsWith('w')) {
         await emit({ text: 'Составляю сообщение…', image: 'letter', buttons: [] });
         return [{ toast: 'Отмечено: юрлицо' }, await makeWa(c, id)];
@@ -371,10 +409,22 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       return [{ toast: yes ? 'Отмечено: юрлицо' : 'Отмечено: не юрлицо' }, showLetter(c, id, yes ? 'Вы подтвердили, что это юрлицо. Ответственность за проверку на вас.' : 'Отмечено как не юрлицо, письмо не создаётся.')];
     }
     case 'st': {
-      if (id === null || (b !== 'sent' && b !== 'replied' && b !== 'declined')) return [{ toast: 'Не понял' }];
-      if (!setStatus(c.db, id, b)) return [{ toast: 'Лид не найден' }];
-      const msg = b === 'declined' ? 'Отказ записан, больше не предложу.' : b === 'sent' ? 'Отмечено: письмо отправлено.' : 'Отмечено: ответили.';
-      return [{ toast: msg }, { image: 'done', text: msg, buttons: [[{ text: 'Новые лиды', data: 'l:n' }, { text: 'Все лиды', data: 'l:a' }], [MENU_BTN]] }];
+      const allowed: LeadStatus[] = ['sent', 'reminded', 'replied', 'declined'];
+      if (id === null || !allowed.includes(b as LeadStatus)) return [{ toast: 'Не понял' }];
+      const lead = getLead(c.db, id);
+      if (!lead) return [{ toast: 'Лид не найден' }];
+      if (lead.status === 'declined' || lead.status === 'noreply') return [{ toast: 'Компания отказалась или удалена, статус не меняю' }];
+      setStatus(c.db, id, b as LeadStatus);
+      const MSG: Record<string, string> = {
+        sent: 'Лид перенесён в «Отправленные».',
+        reminded: 'Лид перенесён в «Напоминания».',
+        replied: 'Отлично! Лид перенесён в «Выполнено».',
+        declined: 'Отказ записан, больше не предложу.',
+      };
+      // Нажато на карточке в списке: остаёмся в списке и показываем следующий лид.
+      if (d) return afterAction(c, scOf(d), id, MSG[b!]!);
+      const goto = b === 'sent' ? { text: 'Отправленные', data: 'l:s' } : b === 'reminded' ? { text: 'Напоминания', data: 'l:r' } : b === 'replied' ? { text: 'Выполнено', data: 'l:f' } : { text: 'Новые лиды', data: 'l:n' };
+      return [{ toast: MSG[b!]! }, { image: 'done', text: MSG[b!]!, buttons: [[goto, ...(goto.data === 'l:n' ? [{ text: 'Все лиды', data: 'l:a' }] : [{ text: 'Новые лиды', data: 'l:n' }])], [MENU_BTN]] }];
     }
     case 's': return runSearchScreen(c, emit);
     case 'c': return [citiesScreen(c)];
@@ -516,6 +566,14 @@ async function onInput(c: BotCtx, chatId: number, text: string, p: Pending): Pro
       if (!m) return [home(c)];
       editLetter(c.db, m.id, { body: text });
       return [showWa(c, p.id!, 'Сохранено. Тире заменены на запятые.')];
+    }
+    case 'rebody': {
+      c.pending.delete(chatId);
+      const ch = p.alias === 'wa_re' ? 'wa_re' : 'email_re';
+      const m = latestLetter(c.db, p.id!, ch);
+      if (!m) return [home(c)];
+      editLetter(c.db, m.id, { body: text });
+      return [showReminder(c, p.id!, ch === 'wa_re' ? 'wa' : 'email', 'Сохранено. Тире заменены на запятые.')];
     }
     case 'portfolio': {
       let url = '';

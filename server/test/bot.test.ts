@@ -36,7 +36,7 @@ describe('меню', () => {
     for (const msg of ['привет', '/menu', '/search', '/start']) {
       const r = screen(await t.say(msg));
       expect(r.image).toBe('home');
-      expect(dataOf(r)).toEqual(['l:n', 'l:a', 'd:n', 's', 'c', 'se', 'k', 'su', 'hp']);
+      expect(dataOf(r)).toEqual(['l:n', 'l:a', 'l:s', 'l:r', 'l:f', 'd:n', 's', 'c', 'se', 'k', 'su', 'hp']);
     }
   });
   it('главное меню подсказывает первый шаг и показывает счётчики', async () => {
@@ -53,7 +53,7 @@ describe('меню', () => {
   });
   it('все экраны меню открываются и ведут назад в меню', async () => {
     const t = await paired(setupBot());
-    for (const d of ['l:n', 'l:a', 'd:n', 'c', 'ct', 'se', 'k', 'su', 'hp']) {
+    for (const d of ['l:n', 'l:a', 'l:s', 'l:r', 'l:f', 'd:n', 'c', 'ct', 'se', 'k', 'su', 'hp']) {
       const r = screen(await t.cb(d));
       expect(r.image, d).toBeTruthy();
       expect(dataOf(r).some((x) => x === 'h' || x === 'c' || x === 'l:a')).toBe(true);

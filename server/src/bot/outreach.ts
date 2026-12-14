@@ -5,7 +5,7 @@ import { fetchGoogleDetails } from '../sources/google.js';
 import { getLead, setStatus, type Lead } from '../leads.js';
 import { getAnalysis } from '../analyze.js';
 import { analyzeLead, ensureLegal, type PipelineDeps } from '../pipeline.js';
-import { generateLetter, generateWaMessage, hasBadDash, latestLetter, markDraft, type Lang, type Letter } from '../letters.js';
+import { generateLetter, generateReminder, generateWaMessage, hasBadDash, latestLetter, markDraft, type Channel, type Lang, type Letter } from '../letters.js';
 import { formatPhone, waLink, waUrl } from '../contact.js';
 import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
@@ -61,7 +61,7 @@ export function letterButtons(l: Lead, drafted: boolean): Btn[][] {
   if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') fix.push({ text: 'Это SIA или AS', data: `lg:${id}:y` });
   if (l.legal_state !== 'not_entity') fix.push({ text: 'Это не юрлицо', data: `lg:${id}:n` });
   if (fix.length) rows.push(fix);
-  if (drafted) rows.push([{ text: 'Отправлено', data: `st:${id}:sent` }, { text: 'Ответили', data: `st:${id}:replied` }, { text: 'Отказ', data: `st:${id}:declined` }]);
+  if (drafted) rows.push([{ text: 'Отправил', data: `st:${id}:sent` }, { text: 'Отказ', data: `st:${id}:declined` }]);
   rows.push(back(id));
   return rows;
 }
@@ -120,12 +120,14 @@ export function showLetter(c: BotCtx, id: number, notice?: string): Reply {
   return letterPreview(c, lead, letter, notice);
 }
 
-export async function makeDraft(c: BotCtx, id: number): Promise<{ toast?: string; screen: Reply }> {
+export async function makeDraft(c: BotCtx, id: number, channel: 'email' | 'email_re' = 'email'): Promise<{ toast?: string; screen: Reply }> {
   const lead = getLead(c.db, id);
   if (!lead) return { toast: 'Лид не найден', screen: { text: 'Такого лида нет.', buttons: [[MENU_BTN]] } };
-  const letter = latestLetter(c.db, id);
-  if (!letter) return { toast: 'Сначала составьте письмо', screen: showLetter(c, id) };
-  const stop = (toast: string, text: string) => ({ toast, screen: letterPreview(c, lead, letter, text) });
+  const re = channel === 'email_re';
+  const letter = latestLetter(c.db, id, channel);
+  if (!letter) return { toast: re ? 'Сначала составьте напоминание' : 'Сначала составьте письмо', screen: re ? showReminder(c, id, 'email') : showLetter(c, id) };
+  const show = (l: Lead, ltr: Letter, notice: string) => (re ? reminderPreview(c, l, ltr, 'email', notice) : letterPreview(c, l, ltr, notice));
+  const stop = (toast: string, text: string) => ({ toast, screen: show(lead, letter, text) });
   if (lead.status === 'declined') return stop('Компания отказалась', 'Компания отказалась, письмо не создаю.');
   if (letter.draft_at) return stop('Черновик уже создан', 'Черновик уже создан, проверьте Gmail.');
   if (!lead.email) return stop('Нет адреса почты', 'Нет адреса почты. Нажмите «Указать почту».');
@@ -145,8 +147,9 @@ export async function makeDraft(c: BotCtx, id: number): Promise<{ toast?: string
     return stop('Черновик не создан', `Черновик не создан. ${e instanceof Error ? e.message : 'Ошибка'}`);
   }
   markDraft(c.db, letter.id);
-  setStatus(c.db, id, 'draft');
-  return { toast: 'Черновик создан', screen: letterPreview(c, getLead(c.db, id)!, { ...letter, draft_at: new Date().toISOString() }, 'Черновик лежит в Gmail, раздел «Черновики». Проверьте письмо и отправьте сами, потом отметьте результат.') };
+  if (!re) setStatus(c.db, id, 'draft');
+  const done = { ...letter, draft_at: new Date().toISOString() };
+  return { toast: 'Черновик создан', screen: show(getLead(c.db, id)!, done, re ? 'Черновик лежит в Gmail, раздел «Черновики». Отправьте его сами, потом нажмите «Отправил напоминание».' : 'Черновик лежит в Gmail, раздел «Черновики». Проверьте письмо и отправьте сами, потом нажмите «Отправил».') };
 }
 
 // ---------- Сообщение в WhatsApp ----------
@@ -159,7 +162,7 @@ export function waButtons(l: Lead, letter: Letter): Btn[][] {
   rows.push([{ text: 'LV', data: `wa:${id}:lv` }, { text: 'RU', data: `wa:${id}:ru` }, { text: 'EN', data: `wa:${id}:en` }]);
   rows.push([{ text: 'Править текст', data: `ed:${id}:w` }]);
   if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Это SIA или AS', data: `lg:${id}:yw` }]);
-  rows.push([{ text: 'Отправлено', data: `st:${id}:sent` }, { text: 'Ответили', data: `st:${id}:replied` }, { text: 'Отказ', data: `st:${id}:declined` }]);
+  rows.push([{ text: 'Отправил', data: `st:${id}:sent` }, { text: 'Отказ', data: `st:${id}:declined` }]);
   rows.push(back(id));
   return rows;
 }
@@ -215,5 +218,82 @@ export async function makeWa(c: BotCtx, id: number, langArg?: string): Promise<R
     return waPreview(c, named, m, notice);
   } catch (e) {
     return fail(id, `Не получилось составить сообщение: ${esc(e instanceof LlmError || e instanceof Error ? e.message : 'ошибка')}`);
+  }
+}
+
+// ---------- Напоминания ----------
+
+export type RemindKind = 'wa' | 'email';
+const reChannel = (k: RemindKind): Channel => (k === 'wa' ? 'wa_re' : 'email_re');
+const reCode = (k: RemindKind) => (k === 'wa' ? 'rw' : 'rl');
+
+export function reminderButtons(l: Lead, letter: Letter, kind: RemindKind): Btn[][] {
+  const id = l.id, code = reCode(kind);
+  const rows: Btn[][] = [];
+  if (kind === 'wa') {
+    const link = l.whatsapp ? (waLink(l.whatsapp, letter.body) ?? waUrl(l.whatsapp)) : null;
+    if (link) rows.push([{ text: 'Открыть WhatsApp с текстом', url: link }]);
+  } else rows.push([{ text: letter.draft_at ? 'Черновик создан' : 'Создать черновик в Gmail', data: `dr:${id}:re` }]);
+  rows.push([{ text: 'LV', data: `${code}:${id}:lv` }, { text: 'RU', data: `${code}:${id}:ru` }, { text: 'EN', data: `${code}:${id}:en` }]);
+  rows.push([{ text: 'Править текст', data: `ed:${id}:${code}` }]);
+  if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Это SIA или AS', data: `lg:${id}:y${code}` }]);
+  rows.push([{ text: 'Отправил напоминание', data: `st:${id}:reminded:s` }]);
+  rows.push([{ text: '‹ К лиду', data: `ld:${id}:s` }, MENU_BTN]);
+  return rows;
+}
+
+export function reminderPreview(c: BotCtx, l: Lead, letter: Letter, kind: RemindKind, notice?: string): Reply {
+  const wa = kind === 'wa';
+  const lines = [
+    ...(notice ? [`<i>${esc(notice)}</i>`, ''] : []),
+    `<b>Напоминание для №${l.id}${l.name ? `, ${esc(l.name)}` : ''}</b> (${letter.lang.toUpperCase()}, ${wa ? 'WhatsApp' : 'почта'})`,
+    wa ? (l.whatsapp ? `Номер: ${esc(formatPhone(l.whatsapp))}` : 'Номера для WhatsApp нет') : `Кому: ${l.email ? esc(l.email) : 'адрес не найден'} · ${esc(LEGAL_LABEL[l.legal_state])}`,
+    '',
+    ...(wa ? [] : [`<b>Тема:</b> ${esc(letter.subject)}`, '']),
+    wa ? `<code>${esc(letter.body)}</code>` : esc(letter.body),
+    '',
+    wa
+      ? '<i>Нажмите «Открыть WhatsApp с текстом» и отправьте сообщение сами, потом нажмите «Отправил напоминание».</i>'
+      : '<i>Письмо уходит только после того, как вы сами откроете черновик в Gmail и нажмёте «Отправить».</i>',
+    ...(wa && l.whatsapp && waLink(l.whatsapp, letter.body) === null ? ['⚠ Текст слишком длинный для ссылки: чат откроется пустым, скопируйте текст выше.'] : []),
+    ...(mayEmail(l.legal_state) ? [] : [`⚠ ${esc(LEGAL_LABEL[l.legal_state])}.${l.legal_state === 'not_entity' ? ' Писать физлицам без согласия нельзя.' : ' Если это SIA или AS, подтвердите кнопкой ниже.'}`]),
+  ];
+  return { text: lines.join('\n'), image: 'letter', buttons: reminderButtons(l, letter, kind) };
+}
+
+export function showReminder(c: BotCtx, id: number, kind: RemindKind, notice?: string): Reply {
+  const lead = getLead(c.db, id), letter = latestLetter(c.db, id, reChannel(kind));
+  if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
+  if (!letter) return fail(id, 'Напоминания ещё нет.');
+  return reminderPreview(c, lead, letter, kind, notice);
+}
+
+export async function makeReminder(c: BotCtx, id: number, kind: RemindKind, langArg?: string): Promise<Reply> {
+  let lead = getLead(c.db, id);
+  const back2 = (text: string): Reply => ({ text, image: 'letter', buttons: [[{ text: '‹ К лиду', data: `ld:${id}:s` }, MENU_BTN]] });
+  if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
+  if (lead.status === 'declined' || lead.status === 'noreply') return back2(`№${id}: больше ничего не предлагаем.`);
+  if (kind === 'wa' && !lead.whatsapp) return back2('Номера для WhatsApp у этого лида нет.');
+  if (kind === 'email' && !lead.email) return back2('Адреса почты у этого лида нет.');
+  const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
+  if (!apiKey) return back2('Для напоминаний нужен ключ Gemini: меню «Ключи», пункт «Gemini».');
+  await ensureLegal(pipe(c), lead).catch(() => null);
+  lead = getLead(c.db, id)!;
+  if (lead.legal_state === 'not_entity') return back2('Это не юрлицо: по закону писать без согласия нельзя, напоминание не создаю.');
+  const named = await withName(c, lead);
+  if (typeof named === 'string') return back2(named);
+  // Язык: явный выбор кнопкой, иначе язык первого сообщения, иначе как для первого письма.
+  const first = latestLetter(c.db, id, 'wa') ?? latestLetter(c.db, id, 'email');
+  const explicit = langArg && LANGS.includes(langArg as Lang);
+  const pick = explicit ? { lang: langArg as Lang } : first ? { lang: first.lang, notice: `Язык как в первом сообщении: ${first.lang.toUpperCase()}. Другой язык: кнопки LV, RU, EN.` } : resolveLang(c, named);
+  const days = named.sent_at ? Math.max(1, Math.round((Date.now() - new Date(named.sent_at).getTime()) / 86_400_000)) : 3;
+  try {
+    const letter = await generateReminder(
+      { db: c.db, fetch: c.fetch, apiKey, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); } },
+      named, pick.lang, kind, days, kind === 'email' ? latestLetter(c.db, id, 'email')?.subject : undefined,
+    );
+    return reminderPreview(c, named, letter, kind, 'notice' in pick ? pick.notice : undefined);
+  } catch (e) {
+    return back2(`Не получилось составить напоминание: ${esc(e instanceof LlmError || e instanceof Error ? e.message : 'ошибка')}`);
   }
 }

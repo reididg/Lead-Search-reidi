@@ -161,7 +161,7 @@ describe('листание лидов кнопками', () => {
     t.db.prepare("UPDATE leads SET status = 'dismissed' WHERE id = ?").run(t.ids[1]);
     const all = screen(await t.cb('l:a'));
     expect(all.text).toContain('Лид 1 из 3');
-    expect(all.text).toContain('Статус: письмо отправлено');
+    expect(all.text).toContain('Статус: отправлено');
     expect(nav(all, 'older', 'a')).toMatch(/^nv:a:older:/);
     expect(screen(await t.cb('l:n')).text).toContain('Лид 1 из 1');
   });

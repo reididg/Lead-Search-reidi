@@ -3,7 +3,7 @@ import type { Candidate } from './sources/types.js';
 import { classifyWebsite, fingerprint, normalizeName, type WebState } from './classify.js';
 import { deriveWa, type WaBasis } from './contact.js';
 
-export type LeadStatus = 'new' | 'snoozed' | 'dismissed' | 'draft' | 'sent' | 'replied' | 'declined';
+export type LeadStatus = 'new' | 'snoozed' | 'dismissed' | 'draft' | 'sent' | 'reminded' | 'replied' | 'declined' | 'noreply';
 
 export interface Lead {
   id: number; osm_ref: string | null; google_place_id: string | null; city: string; category: string;
@@ -11,6 +11,7 @@ export interface Lead {
   web_state: WebState; status: LeadStatus; notified_at: string | null; created_at: string;
   email: string | null; legal_state: LegalState; legal_name: string | null; regcode: string | null;
   whatsapp: string | null; wa_basis: WaBasis | null;
+  sent_at: string | null; reminded_at: string | null;
 }
 
 /** Есть ли куда написать: почта или номер для WhatsApp. Лиды без контакта не показываются. */
@@ -74,7 +75,8 @@ export function ingest(db: Db, c: Candidate, now = new Date()): IngestResult {
 
 /** Дополняет уже известный лид новыми контактами (только пустые поля). Данные Google, кроме признака, не сохраняются. */
 function enrich(db: Db, id: number, c: Candidate, wa: ReturnType<typeof deriveWa>): void {
-  const cur = db.prepare('SELECT email, phone, whatsapp, wa_basis FROM leads WHERE id = ?').get(id) as Pick<Lead, 'email' | 'phone' | 'whatsapp' | 'wa_basis'> | undefined;
+  const cur = db.prepare('SELECT email, phone, whatsapp, wa_basis, status FROM leads WHERE id = ?').get(id) as Pick<Lead, 'email' | 'phone' | 'whatsapp' | 'wa_basis' | 'status'> | undefined;
+  if (cur?.status === 'noreply') return; // данные этой компании стёрты, заново их не собираем
   if (!cur) return;
   const keep = c.source === 'osm';
   const email = cur.email ?? (keep && c.email && EMAIL_RE.test(c.email) ? c.email.toLowerCase() : null);
@@ -102,7 +104,24 @@ export function getLead(db: Db, id: number): Lead | undefined {
 }
 
 export function setStatus(db: Db, id: number, status: LeadStatus, now = new Date()): boolean {
-  return db.prepare('UPDATE leads SET status = ?, updated_at = ? WHERE id = ?').run(status, now.toISOString(), id).changes > 0;
+  const t = now.toISOString();
+  const stamp = status === 'sent' ? ', sent_at = ?' : status === 'reminded' ? ', reminded_at = ?' : '';
+  return db.prepare(`UPDATE leads SET status = ?, updated_at = ?${stamp} WHERE id = ?`).run(...(stamp ? [status, t, t, id] : [status, t, id])).changes > 0;
+}
+
+/**
+ * «Ответа нет»: контакты и название стираются вместе с письмами и анализом, лид больше нигде не показывается.
+ * Сама строка остаётся (только город, категория и отпечатки названия и сайта), чтобы поиск не нашёл эту компанию снова.
+ */
+export function markNoReply(db: Db, id: number, now = new Date()): boolean {
+  return db.transaction(() => {
+    db.prepare('DELETE FROM letters WHERE lead_id = ?').run(id);
+    db.prepare('DELETE FROM lead_analysis WHERE lead_id = ?').run(id);
+    return db.prepare(
+      `UPDATE leads SET status = 'noreply', name = NULL, website = NULL, phone = NULL, address = NULL, email = NULL, whatsapp = NULL, wa_basis = NULL,
+       legal_name = NULL, regcode = NULL, updated_at = ? WHERE id = ?`,
+    ).run(now.toISOString(), id).changes > 0;
+  })();
 }
 
 export function markNotified(db: Db, id: number, now = new Date()): void {
@@ -124,9 +143,12 @@ export function listLeads(db: Db, opts: { status?: LeadStatus; limit?: number; u
 }
 
 /** Листание: scope 'new' показывает только новые, 'all' все найденные (с контактом). Порядок: от новых к старым. */
-export type Scope = 'new' | 'all';
+export type Scope = 'new' | 'all' | 'sent' | 'reminded' | 'done';
+const SECTION_STATUS = { sent: 'sent', reminded: 'reminded', done: 'replied' } as const;
 function scopeWhere(scope: Scope, minScore: number): { sql: string; args: unknown[] } {
-  const parts = [SHOWABLE_SQL, CONTACTABLE_SQL];
+  // Разделы воронки показывают лид, пока он в этом статусе, независимо от оценки сайта.
+  if (scope === 'sent' || scope === 'reminded' || scope === 'done') return { sql: `status = '${SECTION_STATUS[scope]}'`, args: [] };
+  const parts = [SHOWABLE_SQL, CONTACTABLE_SQL, "status != 'noreply'"];
   const args: unknown[] = [minScore];
   if (scope === 'new') parts.push("status = 'new'");
   return { sql: parts.join(' AND '), args };
