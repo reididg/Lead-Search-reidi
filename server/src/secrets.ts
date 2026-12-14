@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Db } from './db.js';
 
-export const SECRET_NAMES = ['gemini_api_key', 'google_places_key', 'gmail_address', 'gmail_app_password', 'pexels_api_key'] as const;
+export const SECRET_NAMES = ['gemini_api_key', 'google_places_key', 'gmail_address', 'gmail_app_password', 'pexels_api_key', 'unsplash_access_key', 'pixabay_api_key'] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
 /** Ключи лежат в БД зашифрованными (AES-256-GCM). Ключ шифрования хранится в отдельном файле с правами 0600. */

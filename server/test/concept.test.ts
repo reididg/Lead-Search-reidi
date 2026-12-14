@@ -135,16 +135,39 @@ describe('концепт сайта', () => {
     await paired(t); t.secrets.set('gemini_api_key', GEM);
     r = screen(await t.cb(`cc:${t.id}`));
     expect(r.text).toMatch(/Wikimedia Commons/);
-    expect(r.text).toMatch(/ключом Pexels/);
+    expect(r.text).toMatch(/ключом Unsplash, Pexels или Pixabay/);
     expect(getConcept(t.db, t.id)!.html).toContain(cm);
     expect(t.fetch.calls.filter((c) => c.url.includes('commons.wikimedia.org')).every((c) => !!c.headers?.['user-agent'])).toBe(true);
+  });
+  it('Unsplash и Pixabay: ключи используются, адреса попадают на страницу', async () => {
+    const un = (n: number) => `https://images.unsplash.com/photo-${n}?ixid=abc`;
+    const pb = (n: number) => `https://pixabay.com/get/g${n}_1280.jpg`;
+    let t = setup((url) => {
+      if (url.includes('api.unsplash.com')) return jsonResponse({ results: [1, 2, 3].map((n) => ({ width: 6000, height: 4000, alt_description: 'cafe', user: { name: 'U' }, urls: { raw: un(n) } })) });
+      if (url.includes('generativelanguage')) return jsonResponse(ok(PAGE.replace('<h1', `<img src="${un(1)}&w=1600&q=80&fm=jpg&fit=max"><h1`)));
+      return undefined as never;
+    });
+    await paired(t); t.secrets.set('gemini_api_key', GEM); t.secrets.set('unsplash_access_key', 'k'.repeat(30));
+    let r = screen(await t.cb(`cc:${t.id}`));
+    expect(r.text).toMatch(/Unsplash/);
+    expect(t.fetch.calls.find((c) => c.url.includes('api.unsplash.com'))!.headers?.authorization).toBe(`Client-ID ${'k'.repeat(30)}`);
+    expect(getConcept(t.db, t.id)!.html).toContain('images.unsplash.com/photo-1');
+    t = setup((url) => {
+      if (url.includes('pixabay.com/api')) return jsonResponse({ hits: [1, 2, 3].map((n) => ({ largeImageURL: pb(n), imageWidth: 5000, imageHeight: 3000, tags: 'cafe, coffee', user: 'P' })) });
+      if (url.includes('generativelanguage')) return jsonResponse(ok(PAGE.replace('<h1', `<img src="${pb(2)}"><h1`)));
+      return undefined as never;
+    });
+    await paired(t); t.secrets.set('gemini_api_key', GEM); t.secrets.set('pixabay_api_key', '12345678-' + 'a'.repeat(25));
+    r = screen(await t.cb(`cc:${t.id}`));
+    expect(r.text).toMatch(/Pixabay/);
+    expect(getConcept(t.db, t.id)!.html).toContain(pb(2));
   });
   it('мало фото: Gemini не вызывается, предлагается ключ Pexels', async () => {
     const t = setup((url) => (url.includes('commons.wikimedia.org') ? jsonResponse({ query: { pages: [] } }) : (undefined as never)));
     await paired(t); t.secrets.set('gemini_api_key', GEM);
     const r = screen(await t.cb(`cc:${t.id}`));
     expect(r.text).toMatch(/Pexels/);
-    expect((r.buttons ?? []).flat().some((b) => b.data === 'k:pexels')).toBe(true);
+    expect((r.buttons ?? []).flat().map((b) => b.data)).toEqual(expect.arrayContaining(['k:pixabay', 'k:unsplash', 'k:pexels']));
     expect(getConcept(t.db, t.id)).toBeUndefined();
     // запрос на план фото (короткий) возможен, а запроса страницы быть не должно
     expect(t.fetch.calls.filter((c) => c.url.includes('generativelanguage') && (c.body ?? '').includes('Awwwards'))).toHaveLength(0);

@@ -5,7 +5,7 @@ import type { SecretStore } from './secrets.js';
 import type { FetchFn } from './sources/types.js';
 import { categoryByKey } from './categories.js';
 import { generateText, LlmError, parseJsonLoose } from './llm.js';
-import { findPhotos, PHOTO_HOSTS, type StockPhoto } from './stockphotos.js';
+import { findPhotos, PHOTO_HOSTS, type PhotoKeys, type StockPhoto } from './stockphotos.js';
 import { withModels, type Lang, type LetterDeps } from './letters.js';
 
 const LANG_NAME: Record<Lang, string> = { lv: 'Latvian', ru: 'Russian', en: 'English' };
@@ -221,7 +221,7 @@ export class NoPhotosError extends LlmError {
   constructor(public found: number) { super(`Нашлось только фото: ${found}, а нужно минимум 3`); this.name = 'NoPhotosError'; }
 }
 
-export interface ConceptDeps extends LetterDeps { pexelsKey?: string; random?: () => number }
+export interface ConceptDeps extends LetterDeps { photoKeys?: PhotoKeys; random?: () => number }
 export type ConceptOut = Concept & { photos: StockPhoto[]; direction: string };
 
 export async function generateConcept(d: ConceptDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<ConceptOut> {
@@ -235,7 +235,7 @@ export async function generateConcept(d: ConceptDeps, lead: Lead, analysis: Stor
   } catch { /* запасные запросы ниже */ }
   if (queries.length < 3) queries = FALLBACK_QUERIES[lead.category] ?? ['small business interior', 'craft detail', 'city street riga', 'shop window', 'work table'];
   // 2. Настоящие фото с открытых источников.
-  const photos = await findPhotos(d.fetch, queries, d.pexelsKey, 6);
+  const photos = await findPhotos(d.fetch, queries, d.photoKeys ?? {}, 6);
   if (photos.length < 3) throw new NoPhotosError(photos.length);
   // 3. Идея, палитра и сама страница.
   const plan: ConceptPlan = { direction: pick(DIRECTIONS, rnd), palette: pick(PALETTES, rnd), fonts: pick(FONT_PAIRS, rnd), queries };

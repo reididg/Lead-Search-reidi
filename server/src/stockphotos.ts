@@ -1,9 +1,11 @@
 import type { FetchFn } from './sources/types.js';
 
-export interface StockPhoto { url: string; width: number; height: number; desc: string; source: 'pexels' | 'commons'; credit: string }
+export interface StockPhoto { url: string; width: number; height: number; desc: string; source: 'pexels' | 'unsplash' | 'pixabay' | 'commons'; credit: string }
+export interface PhotoKeys { pexels?: string; unsplash?: string; pixabay?: string }
+export const SOURCE_LABEL: Record<StockPhoto['source'], string> = { pexels: 'Pexels', unsplash: 'Unsplash', pixabay: 'Pixabay', commons: 'Wikimedia Commons' };
 
 const UA = { 'user-agent': 'LeadHunterConceptBot/1.0 (design concept tool)' };
-export const PHOTO_HOSTS = ['images.pexels.com', 'upload.wikimedia.org'];
+export const PHOTO_HOSTS = ['images.pexels.com', 'images.unsplash.com', 'pixabay.com', 'cdn.pixabay.com', 'upload.wikimedia.org'];
 
 async function pexels(fetchFn: FetchFn, key: string, query: string): Promise<StockPhoto[]> {
   const res = await fetchFn(`https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=8&orientation=landscape&size=large`, { method: 'GET', headers: { authorization: key, ...UA }, signal: AbortSignal.timeout(20_000) });
@@ -14,11 +16,33 @@ async function pexels(fetchFn: FetchFn, key: string, query: string): Promise<Sto
     .filter((p) => /^https:\/\/images\.pexels\.com\//.test(p.url) && p.width >= p.height);
 }
 
+async function unsplash(fetchFn: FetchFn, key: string, query: string): Promise<StockPhoto[]> {
+  const res = await fetchFn(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=8&orientation=landscape&content_filter=high`, { method: 'GET', headers: { authorization: `Client-ID ${key}`, 'accept-version': 'v1', ...UA }, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) return [];
+  const j = (await res.json()) as { results?: { width: number; height: number; alt_description?: string | null; user?: { name?: string }; urls?: { raw?: string; regular?: string } }[] };
+  return (j.results ?? [])
+    .map((p) => {
+      const raw = p.urls?.raw ?? p.urls?.regular ?? '';
+      const url = raw.includes('?') ? `${raw}&w=1600&q=80&fm=jpg&fit=max` : raw;
+      return { url, width: 1600, height: Math.round((1600 * p.height) / p.width), desc: (p.alt_description ?? query).slice(0, 120), source: 'unsplash' as const, credit: p.user?.name ?? 'Unsplash' };
+    })
+    .filter((p) => /^https:\/\/images\.unsplash\.com\//.test(p.url));
+}
+
+async function pixabay(fetchFn: FetchFn, key: string, query: string): Promise<StockPhoto[]> {
+  const res = await fetchFn(`https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}&image_type=photo&orientation=horizontal&min_width=1600&safesearch=true&per_page=10`, { method: 'GET', headers: UA, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) return [];
+  const j = (await res.json()) as { hits?: { largeImageURL?: string; imageWidth: number; imageHeight: number; tags?: string; user?: string }[] };
+  return (j.hits ?? [])
+    .map((p) => ({ url: p.largeImageURL ?? '', width: p.imageWidth, height: p.imageHeight, desc: (p.tags ?? query).slice(0, 120), source: 'pixabay' as const, credit: p.user ?? 'Pixabay' }))
+    .filter((p) => /^https:\/\/(?:pixabay\.com|cdn\.pixabay\.com)\//.test(p.url));
+}
+
 const BAD_TITLE = /map|logo|flag|diagram|coat of arms|icon|stamp|poster|scan|book|document|portrait of|screenshot|drawing|painting|engraving|sketch|postcard|vector|chart/i;
 
-async function commons(fetchFn: FetchFn, query: string): Promise<StockPhoto[]> {
+async function commons(fetchFn: FetchFn, query: string, quality: boolean): Promise<StockPhoto[]> {
   const q = new URLSearchParams({
-    action: 'query', generator: 'search', gsrsearch: `${query} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '10',
+    action: 'query', generator: 'search', gsrsearch: `${query}${quality ? ' incategory:Quality_images' : ''} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '10',
     prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1600', format: 'json', formatversion: '2',
   });
   const res = await fetchFn(`https://commons.wikimedia.org/w/api.php?${q.toString()}`, { method: 'GET', headers: UA, signal: AbortSignal.timeout(20_000) });
@@ -34,15 +58,18 @@ async function commons(fetchFn: FetchFn, query: string): Promise<StockPhoto[]> {
   return out;
 }
 
-/** Подбирает реальные фотографии с открытых источников: Pexels (если есть ключ), иначе Wikimedia Commons. Ничего не выдумывает: адреса берутся только из ответов сервисов. */
-export async function findPhotos(fetchFn: FetchFn, queries: string[], pexelsKey: string | undefined, max = 6): Promise<StockPhoto[]> {
+/** Подбирает реальные фотографии с открытых источников: Unsplash, Pexels или Pixabay (если есть бесплатный ключ), иначе Wikimedia Commons (сначала «Quality images»). Ничего не выдумывает: адреса берутся только из ответов сервисов. */
+export async function findPhotos(fetchFn: FetchFn, queries: string[], keys: PhotoKeys, max = 6): Promise<StockPhoto[]> {
   const found: StockPhoto[] = [];
   const seen = new Set<string>();
   const add = (list: StockPhoto[]) => { for (const p of list) if (!seen.has(p.url) && found.length < max * 2) { seen.add(p.url); found.push(p); } };
   const perQuery = await Promise.all(queries.slice(0, 6).map(async (q) => {
     try {
-      const a = pexelsKey ? await pexels(fetchFn, pexelsKey, q) : [];
-      return a.length ? a : await commons(fetchFn, q);
+      if (keys.unsplash) { const a = await unsplash(fetchFn, keys.unsplash, q); if (a.length) return a; }
+      if (keys.pexels) { const a = await pexels(fetchFn, keys.pexels, q); if (a.length) return a; }
+      if (keys.pixabay) { const a = await pixabay(fetchFn, keys.pixabay, q); if (a.length) return a; }
+      const best = await commons(fetchFn, q, true);
+      return best.length ? best : await commons(fetchFn, q, false);
     } catch { return [] as StockPhoto[]; }
   }));
   // По одному лучшему снимку с каждого запроса, чтобы подборка была разной, потом добираем остальными.

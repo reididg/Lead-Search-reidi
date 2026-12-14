@@ -11,6 +11,7 @@ import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
+import { SOURCE_LABEL, type PhotoKeys } from '../stockphotos.js';
 import { generateConcept, getConcept, NoPhotosError, SHOT, takeScreenshot, type Concept, type ShotKind } from '../concept.js';
 
 const LANGS: Lang[] = ['lv', 'ru', 'en'];
@@ -326,6 +327,12 @@ export async function makeReminder(c: BotCtx, id: number, kind: RemindKind, lang
 
 // ---------- Концепт сайта ----------
 
+const photoKeys = (c: BotCtx): PhotoKeys => ({
+  pexels: c.secrets.has('pexels_api_key') ? c.secrets.get('pexels_api_key') : undefined,
+  unsplash: c.secrets.has('unsplash_access_key') ? c.secrets.get('unsplash_access_key') : undefined,
+  pixabay: c.secrets.has('pixabay_api_key') ? c.secrets.get('pixabay_api_key') : undefined,
+});
+
 export interface ConceptResult { screen: Reply; photos: NonNullable<Reply['photos']> }
 
 /**
@@ -348,15 +355,15 @@ export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (
     const { lang } = resolveLang(c, lead);
     try {
       const gen = await generateConcept(
-        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); }, pexelsKey: c.secrets.has('pexels_api_key') ? c.secrets.get('pexels_api_key') : undefined },
+        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); }, photoKeys: photoKeys(c) },
         lead, getAnalysis(c.db, id), lang,
       );
       concept = gen;
       info = gen.photos.length
-        ? `Фото: ${gen.photos.length} шт. с открытых источников (${[...new Set(gen.photos.map((p) => (p.source === 'pexels' ? 'Pexels' : 'Wikimedia Commons')))].join(', ')}). Для показа концепта это подходит, для настоящего сайта проверьте лицензии.${c.secrets.has('pexels_api_key') ? '' : ' Фото будут лучше с ключом Pexels (меню «Ключи», бесплатно).'}`
+        ? `Фото: ${gen.photos.length} шт. с открытых источников (${[...new Set(gen.photos.map((p) => SOURCE_LABEL[p.source]))].join(', ')}). Для показа концепта это подходит, для настоящего сайта проверьте лицензии.${Object.values(photoKeys(c)).some(Boolean) ? '' : ' Фото будут лучше с бесплатным ключом Unsplash, Pexels или Pixabay (меню «Ключи»).'}`
         : 'Фото найти не удалось, концепт сделан типографикой и графикой.';
     } catch (e) {
-      if (e instanceof NoPhotosError) return { text: `<b>Концепт</b>\nНе нашёл достаточно фото с открытых источников (${e.found} из 3 нужных). Без фото концепт получается пустым, поэтому не запускаю Gemini.\n\nРешение: добавьте бесплатный ключ Pexels. Откройте pexels.com/api, зарегистрируйтесь, нажмите «Your API Key», затем кнопка ниже и пришлите ключ.`, image: 'letter', buttons: [[{ text: 'Добавить ключ Pexels', data: 'k:pexels' }], back(id)] };
+      if (e instanceof NoPhotosError) return { text: `<b>Концепт</b>\nНе нашёл достаточно фото с открытых источников (${e.found} из 3 нужных). Без фото концепт получается пустым, поэтому не запускаю Gemini.\n\nРешение: добавьте бесплатный ключ любого фотосервиса. Подойдёт тот, где у вас получится зарегистрироваться: Pixabay (ключ виден сразу после регистрации), Unsplash или Pexels.`, image: 'letter', buttons: [[{ text: 'Ключ Pixabay', data: 'k:pixabay' }, { text: 'Ключ Unsplash', data: 'k:unsplash' }], [{ text: 'Ключ Pexels', data: 'k:pexels' }], back(id)] };
       return err(`Не получилось придумать концепт: ${esc(e instanceof Error ? e.message : 'ошибка')}`);
     }
   } else {
