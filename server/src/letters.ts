@@ -62,27 +62,29 @@ export function factsForPrompt(lead: Lead, analysis?: StoredAnalysis): string[] 
 }
 
 
-/** Общие правила «живого» тона для всех сообщений. */
+/** Общие правила «живого» продающего тона для всех первых сообщений. */
 const HUMAN_STYLE = [
-  'Voice: you are a real person writing to a neighbour business, not a company sending a template. Warm, relaxed, a little informal, but still polite.',
+  'Voice: a real person writing to a neighbour business, not a company sending a template. Warm, confident, a little informal, but polite. Confident, not pushy.',
   'Write the way a native speaker texts: natural everyday phrasing, short sentences, nothing translated word for word from English. If a phrase sounds stiff or bureaucratic, say it simpler.',
   'Forbidden cold phrases: "I would like to offer you my services", "I noticed that you do not have", "publicly you have no website", "at your convenience", "best offer", "cooperation", "services".',
   'Never start with the business name as a greeting (wrong: "Hello, Brokastnica!"). Greet simply ("Labdien!", "Здравствуйте!", "Hi!") and mention the business name inside a sentence, only if it sounds natural.',
-  'Be specific and human: say what you actually did (for example "I searched for your cafe online and could not find your own website") and why it matters to THEM in one plain sentence (for example "people check the menu and opening hours on their phone before they come").',
-  'Do not announce a problem, do not judge the business. Sound curious and helpful, like offering a hand.',
-  'End with one tiny, easy question that is simple to answer with one word, for example whether they would like you to send a couple of examples.',
+  'The message must SELL the idea of a website and make them want a reply. Do not only describe what you saw. Structure: (1) one short hook from the verified facts, (2) what a professional website would give THEM, (3) one concrete thing you would build for this exact kind of business, (4) an easy next step.',
+  'Benefits to use (pick two, phrase them naturally, they are general truths, not claims about this business): new customers who search on Google find them, a first impression of a professional business people trust, standing out from competitors, their own place that they control instead of depending on social networks, easy contact or booking in one tap, the menu, prices or portfolio shown beautifully.',
+  'Concrete thing for this kind of business: for example for a cafe a stylish menu with photos and a reservation button, for a salon services, prices and online booking, for a shop the products and a clear route to buy. Choose by the Business line.',
+  'Never invent numbers, statistics, percentages, guarantees, prices, deadlines, discounts or facts about the business. Never say they are losing money or customers. Do not judge the business.',
+  'Next step: invite them to see how it could look for them, for example "Want me to show how it could look for you?" or offer a couple of your projects. One short question, easy to answer yes or no.',
   'Do not introduce yourself by name (the name is added automatically), but say in half a sentence what you do: you build professional websites with a modern, carefully crafted design (never "small", "simple", "cheap" or "basic" websites). Refer to the real kind of business from the Business line, never to the business in the example.',
 ].map((l) => '- ' + l).join('\n');
 
 const WA_EXAMPLE: Record<Lang, string> = {
-  lv: 'Labdien! Es veidoju profesionālas mājaslapas ar mūsdienīgu dizainu. Meklēju jūsu salonu internetā un neatradu atsevišķu mājaslapu, bet klienti taču pirms ierašanās parasti pārbauda cenas un pierakstu telefonā. Ja interesē, varu atsūtīt pāris savus darbus, bez saistībām?',
-  ru: 'Здравствуйте! Я делаю профессиональные сайты с современным дизайном. Поискал ваш салон в интернете и не нашёл отдельного сайта, а клиенты ведь обычно смотрят цены и запись в телефоне перед визитом. Если интересно, могу показать пару своих работ, без обязательств?',
-  en: 'Hi! I build professional websites with a modern design. I looked for your salon online and could not find a site of your own, and most clients check prices and booking on their phone before they visit. Would you like me to show a couple of my projects, no strings attached?',
+  lv: 'Labdien! Esmu tīmekļa dizainers, veidoju profesionālas mājaslapas ar mūsdienīgu dizainu. Redzu, ka jūsu salons internetā ir tikai sociālajos tīklos. Laba mājaslapa ļauj, lai jūs atrod arī tie, kas meklē Google, un uzreiz atstāj profesionāļu iespaidu, kam var uzticēties. Varu uztaisīt lapu ar pakalpojumiem, cenām un pierakstu vienā pieskārienā. Parādīt, kā tā varētu izskatīties jums?',
+  ru: 'Здравствуйте! Я веб-дизайнер, делаю профессиональные сайты с современным дизайном. Вижу, что ваш салон в интернете есть только в соцсетях. Хороший сайт делает так, что вас находят и те, кто ищет в Google, и сразу создаёт впечатление профессионалов, которым можно доверять. Могу сделать страницу с услугами, ценами и записью в одно касание. Показать, как это могло бы выглядеть у вас?',
+  en: 'Hi! I am a web designer and I build professional websites with a modern design. I see your salon is only on social media. A good website lets people who search on Google find you and instantly looks like a professional business they can trust. I can build a page with your services, prices and booking in one tap. Want me to show how it could look for you?',
 };
 const EMAIL_EXAMPLE: Record<Lang, string> = {
-  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju profesionālas mājaslapas ar mūsdienīgu, rūpīgi izstrādātu dizainu. Meklēju jūsu salonu internetā un neatradu atsevišķu mājaslapu. Tas ir žēl, jo klienti pirms ierašanās bieži pārbauda cenas, pakalpojumus un pierakstu tieši telefonā.\n\nVaru izveidot jums mājaslapu, kas izceļ jūsu darbu, izskatās stilīgi un labi darbojas telefonā. Ja interesē, atsūtīšu pāris savu projektu piemērus. Vai tas būtu noderīgi?',
-  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю профессиональные сайты с современным, продуманным дизайном. Искал ваш салон в интернете и не нашёл отдельного сайта. Жаль, ведь клиенты перед визитом обычно смотрят в телефоне цены, услуги и запись.\n\nМогу сделать сайт, который подчёркивает качество вашей работы, выглядит стильно и удобен на телефоне. Если интересно, пришлю пару своих проектов. Было бы вам это полезно?',
-  en: 'Hello!\n\nI am a web designer and I build professional websites with a modern, carefully crafted design. I looked for your salon online and could not find a separate website. That is a pity, because clients usually check prices, services and booking on their phone before they visit.\n\nI can create a website that shows off the quality of your work, looks stylish and works well on mobile. If you are interested, I will send a couple of my projects. Would that be useful?',
+  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju profesionālas mājaslapas ar mūsdienīgu, rūpīgi izstrādātu dizainu. Redzu, ka jūsu salons internetā ir tikai sociālajos tīklos. Tur ir grūti izcelties, un cilvēki, kas meklē salonu Google, jūs var nepamanīt.\n\nLaba mājaslapa dod jums savu vietu, kuru kontrolējat paši: stilīgi parādīti pakalpojumi un cenas, pieraksts vienā pieskārienā un profesionāla pirmā iespaida sajūta jaunajiem klientiem. Varu uzzīmēt, kā tā varētu izskatīties tieši jums. Parādīt?',
+  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю профессиональные сайты с современным, продуманным дизайном. Вижу, что ваш салон в интернете есть только в соцсетях. Там сложно выделиться, а те, кто ищет салон через Google, могут вас не заметить.\n\nХороший сайт даёт вам собственное место, которое вы контролируете: красиво поданные услуги и цены, запись в одно касание и сильное первое впечатление у новых клиентов. Могу показать, как он мог бы выглядеть именно у вас. Показать?',
+  en: 'Hello!\n\nI am a web designer and I build professional websites with a modern, carefully crafted design. I see your salon is only on social media. It is hard to stand out there, and people who search for a salon on Google may not find you.\n\nA good website gives you a place of your own that you control: services and prices presented beautifully, booking in one tap, and a strong first impression for new clients. I can show you how it could look for you. Shall I?',
 };
 
 export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
@@ -99,9 +101,9 @@ export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, la
     HUMAN_STYLE,
     ``,
     `Rules:`,
-    `- 70 to 110 words, 2 short paragraphs after a short greeting. Address the company in general, not a named person.`,
-    `- Use one or two of the facts, phrased as your own observation in plain words, then offer a professional website with a modern design, or a redesign of the current one.`,
-    `- No criticism, no pressure, no flattery, no sales buzzwords.`,
+    `- 90 to 130 words, 2 short paragraphs after a short greeting. Address the company in general, not a named person.`,
+    `- Hook from one or two facts as your own observation, then the benefits and the concrete thing you would build, then the next step. Offer a professional website with a modern design, or a redesign of the current one.`,
+    `- Persuasive and warm, no pressure, no flattery, no empty buzzwords.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
     `Example of the right tone (different business, do not copy the facts or the wording, only the feel):`,
@@ -207,8 +209,8 @@ export function buildWaPrompt(lead: Lead, analysis: StoredAnalysis | undefined, 
     HUMAN_STYLE,
     ``,
     `Rules:`,
-    `- 3 to 4 short sentences, 250 to 350 characters in total, one paragraph.`,
-    `- Use one fact as your own observation in plain words, say in half a sentence why it matters to them, offer a professional website with a modern design or a redesign, and ask the tiny question.`,
+    `- 4 to 5 short sentences, 350 to 480 characters in total, one paragraph.`,
+    `- Hook from one fact as your own observation, then two benefits for them, then the concrete thing you would build, then the next step question. Offer a professional website with a modern design or a redesign.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis, no links, no signature, no sender name, no unsubscribe text, they are added automatically.`,
     `Example of the right tone (different business, do not copy the facts or the wording, only the feel):`,
@@ -228,7 +230,7 @@ export async function generateWaMessage(d: LetterDeps, lead: Lead, analysis: Sto
   const raw = await askModel(d, buildWaPrompt(lead, analysis, lang));
   const o = raw as { body?: unknown };
   if (typeof o?.body !== 'string' || o.body.trim().length < 30) throw new LlmError('Gemini вернул пустое сообщение, попробуйте ещё раз');
-  if (o.body.length > 520) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
+  if (o.body.length > 650) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
   const body = composeWa(o.body, lang, d.settings());
   if (hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
   const now = (d.now?.() ?? new Date()).toISOString();

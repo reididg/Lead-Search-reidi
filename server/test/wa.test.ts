@@ -84,7 +84,7 @@ describe('сообщение в WhatsApp', () => {
     expect(text(await t.cb(`wa:${t.id}`))).toMatch(/отказалась/);
   });
   it('слишком длинный ответ модели и тире в нём отбрасываются', async () => {
-    const t = setup(REG, 'Labdien! ' + 'tests '.repeat(90)); await pair(t);
+    const t = setup(REG, 'Labdien! ' + 'tests '.repeat(130)); await pair(t);
     expect(text(await t.cb(`wa:${t.id}`))).toMatch(/слишком длинным/);
     expect(latestLetter(t.db, t.id, 'wa')).toBeUndefined();
   });
