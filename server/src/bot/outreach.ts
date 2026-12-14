@@ -54,7 +54,10 @@ export const canMail = (l: Lead) => !!l.email && mayEmail(l.legal_state) && l.st
 
 export function letterButtons(l: Lead, drafted: boolean, mailLink?: string): Btn[][] {
   const id = l.id;
+  const unconfirmed = !mayEmail(l.legal_state) && l.legal_state !== 'not_entity' && !!l.email;
   const rows: Btn[][] = [
+    // Пока юрлицо не подтверждено, письмо открыть нельзя: сначала самая заметная кнопка подтверждения.
+    ...(unconfirmed ? [[{ text: 'Подтвердить: это SIA или AS', data: `lg:${id}:y` }]] : []),
     ...(mailLink && canMail(l) ? [[{ text: 'Открыть письмо в почте', url: mailLink }]] : []),
     [{ text: drafted ? 'Черновик создан' : 'Создать черновик в Gmail', data: `dr:${id}` }],
     [{ text: 'LV', data: `lt:${id}:lv` }, { text: 'RU', data: `lt:${id}:ru` }, { text: 'EN', data: `lt:${id}:en` }],
@@ -62,7 +65,6 @@ export function letterButtons(l: Lead, drafted: boolean, mailLink?: string): Btn
   ];
   const fix: Btn[] = [];
   if (!l.email) fix.push({ text: 'Указать почту', data: `em:${id}` });
-  if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') fix.push({ text: 'Это SIA или AS', data: `lg:${id}:y` });
   if (l.legal_state !== 'not_entity') fix.push({ text: 'Это не юрлицо', data: `lg:${id}:n` });
   if (fix.length) rows.push(fix);
   rows.push([{ text: 'Отправил', data: `st:${id}:sent` }, { text: 'Отказ', data: `st:${id}:declined` }]);
@@ -124,6 +126,24 @@ export function showLetter(c: BotCtx, id: number, notice?: string): Reply {
   return letterPreview(c, lead, letter, notice);
 }
 
+/** Короткий экран вместо длинного письма: иначе пояснение остаётся выше видимой части и кажется, что кнопка «ничего не делает». */
+function legalAsk(l: Lead, re: boolean): Reply {
+  return {
+    image: 'letter',
+    text: [
+      '<b>Сначала подтвердите, что это юрлицо</b>',
+      `Компанию №${l.id}${l.name ? `, ${esc(l.name)}` : ''} не удалось найти в реестре предприятий Латвии, поэтому неизвестно, юрлицо это (SIA, AS) или физлицо (IK, самозанятый). Холодные письма физлицам без согласия писать нельзя.`,
+      '',
+      'Если на сайте, в соцсети или на картах указано SIA или AS, подтвердите: после этого появится кнопка «Открыть письмо в почте».',
+    ].join('\n'),
+    buttons: [
+      [{ text: 'Да, это SIA или AS', data: re ? `lg:${l.id}:yrl` : `lg:${l.id}:y` }],
+      [{ text: 'Нет, это не юрлицо', data: `lg:${l.id}:n` }],
+      [{ text: '‹ Назад к письму', data: re ? `rl:${l.id}` : `lt:${l.id}` }],
+    ],
+  };
+}
+
 export async function makeDraft(c: BotCtx, id: number, channel: 'email' | 'email_re' = 'email'): Promise<{ toast?: string; screen: Reply }> {
   const lead = getLead(c.db, id);
   if (!lead) return { toast: 'Лид не найден', screen: { text: 'Такого лида нет.', buttons: [[MENU_BTN]] } };
@@ -135,11 +155,8 @@ export async function makeDraft(c: BotCtx, id: number, channel: 'email' | 'email
   if (lead.status === 'declined') return stop('Компания отказалась', 'Компания отказалась, письмо не создаю.');
   if (letter.draft_at) return stop('Черновик уже создан', 'Черновик уже создан, проверьте Gmail.');
   if (!lead.email) return stop('Нет адреса почты', 'Нет адреса почты. Нажмите «Указать почту».');
-  if (!mayEmail(lead.legal_state)) {
-    return stop('Не юрлицо', lead.legal_state === 'not_entity'
-      ? 'Это не юрлицо. Холодные письма физлицам без согласия запрещены, черновик не создан.'
-      : 'Юрлицо не подтверждено, черновик не создан. Если уверены, что это SIA или AS, нажмите «Это SIA или AS».');
-  }
+  if (lead.legal_state === 'not_entity') return stop('Не юрлицо', 'Это не юрлицо. Холодные письма физлицам без согласия запрещены, черновик не создан.');
+  if (!mayEmail(lead.legal_state)) return { toast: 'Сначала подтвердите юрлицо', screen: legalAsk(lead, re) };
   if (hasBadDash(letter.subject) || hasBadDash(letter.body.replace(/https?:\/\/\S+/g, ''))) return stop('Тире в тексте', 'В письме есть длинное или среднее тире, уберите его через «Править».');
   if (!c.secrets.has('gmail_address') || !c.secrets.has('gmail_app_password')) return stop('Нет доступа к Gmail', 'Для черновиков нужен Gmail: меню «Ключи», пункты «Gmail».');
   try {
@@ -234,6 +251,7 @@ const reCode = (k: RemindKind) => (k === 'wa' ? 'rw' : 'rl');
 export function reminderButtons(l: Lead, letter: Letter, kind: RemindKind, mailLink?: string): Btn[][] {
   const id = l.id, code = reCode(kind);
   const rows: Btn[][] = [];
+  if (kind === 'email' && !mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Подтвердить: это SIA или AS', data: `lg:${id}:y${code}` }]);
   if (kind === 'wa') {
     const link = l.whatsapp ? (waLink(l.whatsapp, letter.body) ?? waUrl(l.whatsapp)) : null;
     if (link) rows.push([{ text: 'Открыть WhatsApp с текстом', url: link }]);
@@ -243,7 +261,7 @@ export function reminderButtons(l: Lead, letter: Letter, kind: RemindKind, mailL
   }
   rows.push([{ text: 'LV', data: `${code}:${id}:lv` }, { text: 'RU', data: `${code}:${id}:ru` }, { text: 'EN', data: `${code}:${id}:en` }]);
   rows.push([{ text: 'Править текст', data: `ed:${id}:${code}` }]);
-  if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Это SIA или AS', data: `lg:${id}:y${code}` }]);
+  if (kind === 'wa' && !mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Это SIA или AS', data: `lg:${id}:y${code}` }]);
   rows.push([{ text: 'Отправил напоминание', data: `st:${id}:reminded:s` }]);
   rows.push([{ text: '‹ К лиду', data: `ld:${id}:s` }, MENU_BTN]);
   return rows;

@@ -408,7 +408,7 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
         await emit({ text: 'Составляю сообщение…', image: 'letter', buttons: [] });
         return [{ toast: 'Отмечено: юрлицо' }, await makeWa(c, id)];
       }
-      return [{ toast: yes ? 'Отмечено: юрлицо' : 'Отмечено: не юрлицо' }, showLetter(c, id, yes ? 'Вы подтвердили, что это юрлицо. Ответственность за проверку на вас.' : 'Отмечено как не юрлицо, письмо не создаётся.')];
+      return [{ toast: yes ? 'Отмечено: юрлицо' : 'Отмечено: не юрлицо' }, showLetter(c, id, yes ? 'Вы подтвердили, что это юрлицо (ответственность за проверку на вас). Теперь нажмите «Открыть письмо в почте».' : 'Отмечено как не юрлицо, письмо не создаётся.')];
     }
     case 'st': {
       const allowed: LeadStatus[] = ['sent', 'reminded', 'replied', 'declined'];

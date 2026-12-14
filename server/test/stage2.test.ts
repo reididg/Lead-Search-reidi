@@ -258,7 +258,12 @@ describe('конвейер и бот', () => {
   it('юрлицо не подтверждено: черновик не создаётся, пока вы не подтвердите', async () => {
     const t = setup(undefined, { success: true, result: { records: [] } }); await pair(t); keys(t);
     await t.cb(`lt:${t.id}`);
-    expect(text(await t.cb(`dr:${t.id}`))).toMatch(/не подтверждено/);
+    const letter = screen(await t.cb(`lt:${t.id}`));
+    expect((letter.buttons ?? []).flat()[0]).toMatchObject({ data: `lg:${t.id}:y` }); // подтверждение стоит первой кнопкой
+    const ask = screen(await t.cb(`dr:${t.id}`));
+    expect(ask.text).toMatch(/Сначала подтвердите, что это юрлицо/);
+    expect(ask.text.length).toBeLessThan(700); // короткий экран, а не длинное письмо
+    expect((ask.buttons ?? []).flat().map((b) => b.data)).toEqual([`lg:${t.id}:y`, `lg:${t.id}:n`, `lt:${t.id}`]);
     expect(t.i.appended).toHaveLength(0);
     await t.cb(`lg:${t.id}:y`);
     expect(text(await t.cb(`dr:${t.id}`))).toMatch(/лежит в Gmail/);
