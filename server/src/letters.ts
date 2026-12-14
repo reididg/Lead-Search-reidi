@@ -71,18 +71,18 @@ const HUMAN_STYLE = [
   'Be specific and human: say what you actually did (for example "I searched for your cafe online and could not find your own website") and why it matters to THEM in one plain sentence (for example "people check the menu and opening hours on their phone before they come").',
   'Do not announce a problem, do not judge the business. Sound curious and helpful, like offering a hand.',
   'End with one tiny, easy question that is simple to answer with one word, for example whether they would like you to send a couple of examples.',
-  'Do not introduce yourself by name (the name is added automatically), but say in half a sentence what you do, for example "I make websites for small businesses".',
+  'Do not introduce yourself by name (the name is added automatically), but say in half a sentence what you do: you build professional websites with a modern, carefully crafted design (never "small", "simple", "cheap" or "basic" websites). Refer to the real kind of business from the Business line, never to the business in the example.',
 ].map((l) => '- ' + l).join('\n');
 
 const WA_EXAMPLE: Record<Lang, string> = {
-  lv: 'Labdien! Es veidoju mājaslapas mazajiem uzņēmumiem. Meklēju jūsu kafejnīcu internetā un neatradu savu lapu, bet cilvēki taču pirms ierašanās parasti paskatās telefonā ēdienkarti un darba laiku. Ja gribat, varu atsūtīt pāris piemērus, bez saistībām?',
-  ru: 'Здравствуйте! Я делаю сайты для небольших бизнесов. Поискал вашу кофейню в интернете и не нашёл отдельного сайта, а люди ведь обычно смотрят меню и часы работы в телефоне перед тем, как прийти. Если интересно, могу скинуть пару примеров, без обязательств?',
-  en: 'Hi! I make websites for small local businesses. I looked for your cafe online and could not find a site of your own, and most people check the menu and opening hours on their phone before they come. Would you like me to send a couple of examples, no strings attached?',
+  lv: 'Labdien! Es veidoju profesionālas mājaslapas ar mūsdienīgu dizainu. Meklēju jūsu salonu internetā un neatradu atsevišķu mājaslapu, bet klienti taču pirms ierašanās parasti pārbauda cenas un pierakstu telefonā. Ja interesē, varu atsūtīt pāris savus darbus, bez saistībām?',
+  ru: 'Здравствуйте! Я делаю профессиональные сайты с современным дизайном. Поискал ваш салон в интернете и не нашёл отдельного сайта, а клиенты ведь обычно смотрят цены и запись в телефоне перед визитом. Если интересно, могу показать пару своих работ, без обязательств?',
+  en: 'Hi! I build professional websites with a modern design. I looked for your salon online and could not find a site of your own, and most clients check prices and booking on their phone before they visit. Would you like me to show a couple of my projects, no strings attached?',
 };
 const EMAIL_EXAMPLE: Record<Lang, string> = {
-  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju mājaslapas mazajiem uzņēmumiem. Meklēju jūsu kafejnīcu internetā un neatradu atsevišķu mājaslapu. Tā ir žēl, jo cilvēki pirms ierašanās bieži paskatās telefonā ēdienkarti, darba laiku un to, kā pie jums nokļūt.\n\nVarētu uztaisīt vienkāršu, glītu lapu, kas labi izskatās telefonā un ātri ielādējas. Ja interesē, atsūtīšu pāris savu darbu piemēru. Vai tas būtu noderīgi?',
-  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю сайты для небольших бизнесов. Искал вашу кофейню в интернете и не нашёл отдельного сайта. Жаль, ведь люди перед тем как зайти обычно смотрят в телефоне меню, часы работы и как добраться.\n\nМогу сделать простую аккуратную страницу, которая хорошо выглядит на телефоне и быстро открывается. Если интересно, пришлю пару своих работ. Было бы вам это полезно?',
-  en: 'Hello!\n\nI am a web designer and I make websites for small businesses. I looked for your cafe online and could not find a separate website. That is a pity, because people usually check the menu, opening hours and directions on their phone before they visit.\n\nI could build a simple, clean page that looks good on a phone and loads fast. If you are interested, I will send a couple of my projects. Would that be useful?',
+  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju profesionālas mājaslapas ar mūsdienīgu, rūpīgi izstrādātu dizainu. Meklēju jūsu salonu internetā un neatradu atsevišķu mājaslapu. Tas ir žēl, jo klienti pirms ierašanās bieži pārbauda cenas, pakalpojumus un pierakstu tieši telefonā.\n\nVaru izveidot jums mājaslapu, kas izceļ jūsu darbu, izskatās stilīgi un labi darbojas telefonā. Ja interesē, atsūtīšu pāris savu projektu piemērus. Vai tas būtu noderīgi?',
+  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю профессиональные сайты с современным, продуманным дизайном. Искал ваш салон в интернете и не нашёл отдельного сайта. Жаль, ведь клиенты перед визитом обычно смотрят в телефоне цены, услуги и запись.\n\nМогу сделать сайт, который подчёркивает качество вашей работы, выглядит стильно и удобен на телефоне. Если интересно, пришлю пару своих проектов. Было бы вам это полезно?',
+  en: 'Hello!\n\nI am a web designer and I build professional websites with a modern, carefully crafted design. I looked for your salon online and could not find a separate website. That is a pity, because clients usually check prices, services and booking on their phone before they visit.\n\nI can create a website that shows off the quality of your work, looks stylish and works well on mobile. If you are interested, I will send a couple of my projects. Would that be useful?',
 };
 
 export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
@@ -100,7 +100,7 @@ export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, la
     ``,
     `Rules:`,
     `- 70 to 110 words, 2 short paragraphs after a short greeting. Address the company in general, not a named person.`,
-    `- Use one or two of the facts, phrased as your own observation in plain words, then offer a simple modern website or a refresh of the current one.`,
+    `- Use one or two of the facts, phrased as your own observation in plain words, then offer a professional website with a modern design, or a redesign of the current one.`,
     `- No criticism, no pressure, no flattery, no sales buzzwords.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
@@ -208,7 +208,7 @@ export function buildWaPrompt(lead: Lead, analysis: StoredAnalysis | undefined, 
     ``,
     `Rules:`,
     `- 3 to 4 short sentences, 250 to 350 characters in total, one paragraph.`,
-    `- Use one fact as your own observation in plain words, say in half a sentence why it matters to them, offer a simple modern website or a refresh, and ask the tiny question.`,
+    `- Use one fact as your own observation in plain words, say in half a sentence why it matters to them, offer a professional website with a modern design or a redesign, and ask the tiny question.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis, no links, no signature, no sender name, no unsubscribe text, they are added automatically.`,
     `Example of the right tone (different business, do not copy the facts or the wording, only the feel):`,
@@ -240,7 +240,7 @@ export function buildReminderPrompt(lead: Lead, lang: Lang, kind: 'wa' | 'email'
   const cat = categoryByKey(lead.category)?.label ?? lead.category;
   return [
     `You write a short, polite follow-up ${kind === 'wa' ? 'WhatsApp message' : 'email'} from a freelance web designer to a local business in Latvia.`,
-    `About ${days} day${days === 1 ? '' : 's'} ago the designer sent a first ${kind === 'wa' ? 'message' : 'email'} offering to make a simple modern website or to refresh the current one${firstSubject ? ` (subject: "${firstSubject}")` : ''}. There was no reply yet.`,
+    `About ${days} day${days === 1 ? '' : 's'} ago the designer sent a first ${kind === 'wa' ? 'message' : 'email'} offering to build a professional website with a modern design or to redesign the current one${firstSubject ? ` (subject: "${firstSubject}")` : ''}. There was no reply yet.`,
     `Write in ${LANG_NAME[lang]}. Use the formal "you" form.`,
     `Business: ${lead.name ?? 'the business'}, city: ${lead.city}, kind of business: ${cat}.`,
     ``,
