@@ -121,3 +121,58 @@ export async function generateText(fetchFn: FetchFn, apiKey: string, model: stri
   if (cand?.finishReason === 'MAX_TOKENS') throw new LlmError('Ответ Gemini обрезан по длине, попробуйте ещё раз');
   return text;
 }
+
+// ---------- Картинки ----------
+
+export interface GenImage { mime: string; data: Buffer }
+export type ImagePart = { text: string } | { inlineData: { mimeType: string; data: string } };
+
+/** Модели Gemini, которые умеют рисовать картинки (не Imagen: у него другой запрос). Дешёвые flash раньше, новые раньше старых. */
+export async function listImageModels(fetchFn: FetchFn, apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetchFn(`${BASE}/models?pageSize=200`, { method: 'GET', headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) return [];
+    const j = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+    const names = (j.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => m.name.replace('models/', ''))
+      .filter((n) => /^gemini-[\w.-]+$/.test(n) && /image/.test(n) && !/imagen|embed|tts|live|audio|robotics/.test(n));
+    const ver = (n: string) => parseFloat(n.split('-')[1]!) || 0;
+    return [...new Set(names)].sort((a, b) => Number(/flash/.test(b)) - Number(/flash/.test(a)) || ver(b) - ver(a) || a.localeCompare(b));
+  } catch { return []; }
+}
+
+/** Просит модель нарисовать картинку. aspect: '16:9', '9:16' и т. п. */
+export async function generateImage(fetchFn: FetchFn, apiKey: string, model: string, parts: ImagePart[], aspect: string): Promise<GenImage> {
+  const call = async (withAspect: boolean) => {
+    const generationConfig: Record<string, unknown> = { responseModalities: ['TEXT', 'IMAGE'] };
+    if (withAspect) generationConfig.imageConfig = { aspectRatio: aspect };
+    return fetchFn(`${BASE}/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig }),
+      signal: AbortSignal.timeout(150_000),
+    });
+  };
+  let res;
+  try {
+    res = await call(true);
+    if (res.status === 400) res = await call(false);
+  } catch (e) {
+    throw new LlmError(e instanceof Error && e.name === 'TimeoutError' ? 'Gemini не нарисовал картинку за 150 с' : 'нет связи с Gemini');
+  }
+  if (!res.ok) {
+    let detail = '';
+    try { detail = ((await res.json()) as { error?: { message?: string } }).error?.message?.replace(/\s+/g, ' ').slice(0, 160) ?? ''; } catch { /* без подробностей */ }
+    throw new LlmError(`${explain(res.status)}${detail ? ` (${detail})` : ''}`, res.status);
+  }
+  const j = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; inlineData?: { mimeType?: string; data?: string }; inline_data?: { mime_type?: string; data?: string } }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
+  if (j.promptFeedback?.blockReason) throw new LlmError(`Gemini отклонил запрос (${j.promptFeedback.blockReason})`);
+  const ps = j.candidates?.[0]?.content?.parts ?? [];
+  for (const p of ps) {
+    const d = p.inlineData ?? (p.inline_data ? { mimeType: p.inline_data.mime_type, data: p.inline_data.data } : undefined);
+    if (d?.data && /^image\//.test(d.mimeType ?? '')) return { mime: d.mimeType!, data: Buffer.from(d.data, 'base64') };
+  }
+  const said = ps.map((p) => p.text ?? '').join(' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+  throw new LlmError(`модель не вернула картинку${said ? `: ${said}` : j.candidates?.[0]?.finishReason ? ` (${j.candidates[0].finishReason})` : ''}`);
+}

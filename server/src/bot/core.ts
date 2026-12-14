@@ -19,7 +19,7 @@ export interface Reply {
   image?: string;
   toast?: string;             // короткое всплывающее сообщение
   silent?: boolean;
-  /** Картинки, которые бот присылает отдельными сообщениями (скриншоты концепта). */
+  /** Картинки, которые бот присылает отдельными сообщениями (концепт дизайна). */
   photos?: { data: Buffer; caption?: string }[];
 }
 
@@ -43,10 +43,6 @@ export interface BotCtx {
   runSearch: (opts?: { force?: boolean }) => Promise<SearchReport>;
   /** Адрес страницы, которая открывает письмо в почте (нужен публичный адрес сервиса). */
   mailUrl?: (letterId: number) => string | undefined;
-  /** Адрес страницы концепта сайта (нужен публичный адрес сервиса). */
-  conceptUrl?: (c: { lead_id: number; created_at: string }) => string | undefined;
-  /** Адрес фото концепта на самом боте. */
-  photoUrl?: (leadId: number, idx: number) => string | undefined;
   /** Отправка отдельного сообщения. Используется только для уведомлений о новых лидах. */
   send: (chatId: number, r: Reply) => Promise<void>;
   jobs: () => unknown[];
@@ -79,21 +75,6 @@ export const KEY_DEFS: Record<string, KeyDef> = {
     name: 'gmail_address', label: 'Gmail: адрес', hint: 'адрес Gmail',
     check: (v) => (/^[^\s@]+@gmail\.com$/i.test(v) ? null : 'Нужен адрес вида имя@gmail.com'),
     howTo: 'Пришлите ваш адрес Gmail, например имя@gmail.com.',
-  },
-  pexels: {
-    name: 'pexels_api_key', label: 'Pexels (фото для концептов)', hint: 'ключ Pexels',
-    check: (v) => (/^[A-Za-z0-9_-]{20,80}$/.test(v) ? null : 'Ключ Pexels состоит из латинских букв и цифр, без пробелов'),
-    howTo: 'Необязательно, но фото будут намного лучше. Откройте pexels.com/api, зарегистрируйтесь бесплатно, нажмите «Your API Key» и пришлите ключ сюда.',
-  },
-  unsplash: {
-    name: 'unsplash_access_key', label: 'Unsplash (фото, лучшее качество)', hint: 'ключ Unsplash',
-    check: (v) => (/^[A-Za-z0-9_-]{20,80}$/.test(v) ? null : 'Нужен Access Key: латинские буквы, цифры, без пробелов'),
-    howTo: 'Необязательно. На unsplash.com/developers создайте приложение (New Application) и пришлите Access Key.',
-  },
-  pixabay: {
-    name: 'pixabay_api_key', label: 'Pixabay (фото)', hint: 'ключ Pixabay',
-    check: (v) => (/^[0-9]{5,12}-[0-9a-f]{20,30}$/i.test(v) ? null : 'Ключ Pixabay выглядит как 12345678-abcdef0123456789abcdef012'),
-    howTo: 'Необязательно. Зарегистрируйтесь на pixabay.com, откройте pixabay.com/api/docs, там ключ виден сразу. Пришлите его сюда.',
   },
   gmailpass: {
     name: 'gmail_app_password', label: 'Gmail: пароль приложения', hint: 'пароль приложения Gmail',

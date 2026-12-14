@@ -11,8 +11,7 @@ import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
-import { SOURCE_LABEL, type PhotoKeys } from '../stockphotos.js';
-import { generateConcept, getConcept, NoPhotosError, SHOT, takeScreenshot, type Concept, type ShotKind } from '../concept.js';
+import { generateConceptImages } from '../concept.js';
 
 const LANGS: Lang[] = ['lv', 'ru', 'en'];
 /** Язык сообщения: явный выбор кнопкой, иначе настройка, а в режиме «авто» выбор по сайту и названию компании. */
@@ -325,72 +324,43 @@ export async function makeReminder(c: BotCtx, id: number, kind: RemindKind, lang
   }
 }
 
-// ---------- Концепт сайта ----------
-
-const photoKeys = (c: BotCtx): PhotoKeys => ({
-  pexels: c.secrets.has('pexels_api_key') ? c.secrets.get('pexels_api_key') : undefined,
-  unsplash: c.secrets.has('unsplash_access_key') ? c.secrets.get('unsplash_access_key') : undefined,
-  pixabay: c.secrets.has('pixabay_api_key') ? c.secrets.get('pixabay_api_key') : undefined,
-});
-
-export interface ConceptResult { screen: Reply; photos: NonNullable<Reply['photos']> }
+// ---------- Концепт дизайна ----------
 
 /**
- * Концепт первой страницы: модель рисует HTML, бот хранит его и отдаёт по подписанной ссылке,
- * а скриншоты (десктоп и телефон) снимает бесплатный сервис Microlink и бот присылает их в чат.
- * Название бизнеса из Google в концепт не подставляется (данные Google в базе не хранятся).
+ * Концепт первого экрана сайта в виде двух картинок (десктоп и телефон), которые рисует Gemini по ключу владельца.
+ * Сайт не создаётся: бот присылает картинки в чат, их можно приложить к сообщению. Картинки не хранятся.
  */
-export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (r: Reply) => Promise<void>, chatId: number): Promise<Reply> {
+export async function makeConcept(c: BotCtx, id: number, emit: (r: Reply) => Promise<void>, chatId: number): Promise<Reply> {
   const lead = getLead(c.db, id);
-  const err = (text: string): Reply => ({ text: `<b>Концепт</b>\n${text}`, image: 'letter', buttons: [back(id)] });
+  const err = (text: string): Reply => ({ text: `<b>Концепт</b>\n${text}`, image: 'letter', buttons: [[{ text: 'Попробовать ещё раз', data: `cc:${id}` }], back(id)] });
   if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
-  if (lead.status === 'declined' || lead.status === 'noreply') return err(`№${id}: больше ничего не предлагаем.`);
+  if (lead.status === 'declined' || lead.status === 'noreply') return { text: `<b>Концепт</b>\n№${id}: больше ничего не предлагаем.`, image: 'letter', buttons: [back(id)] };
   const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
-  let concept: Concept | undefined = getConcept(c.db, id);
-  let info = '';
-  if ((fresh || !concept) && !apiKey) return err('Нужен ключ Gemini: меню «Ключи».');
-  if (!c.conceptUrl || !c.photoUrl) return err('Нужен публичный адрес сервиса (на Render он задаётся сам). Концепт без него показать нельзя.');
-  if (fresh || !concept) {
-    await emit({ text: '<b>Концепт</b>\nПридумываю дизайн, обычно 1-2 минуты. Потом сниму десктоп и телефон.', image: 'letter', buttons: [] });
-    const { lang } = resolveLang(c, lead);
-    try {
-      const gen = await generateConcept(
-        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); }, photoKeys: photoKeys(c), photoUrl: (l, i) => c.photoUrl!(l, i)! },
-        lead, getAnalysis(c.db, id), lang,
-      );
-      concept = gen;
-      info = gen.photos.length
-        ? `Фото: ${gen.photos.length} шт. с открытых источников (${[...new Set(gen.photos.map((p) => SOURCE_LABEL[p.source]))].join(', ')}). Для показа концепта это подходит, для настоящего сайта проверьте лицензии.${Object.values(photoKeys(c)).some(Boolean) ? '' : ' Фото будут лучше с бесплатным ключом Unsplash, Pexels или Pixabay (меню «Ключи»).'}`
-        : 'Фото найти не удалось, концепт сделан типографикой и графикой.';
-    } catch (e) {
-      if (e instanceof NoPhotosError) return { text: `<b>Концепт</b>\nНе нашёл достаточно фото с открытых источников (${e.found} из 3 нужных). Без фото концепт получается пустым, поэтому не запускаю Gemini.\n\nРешение: добавьте бесплатный ключ любого фотосервиса. Подойдёт тот, где у вас получится зарегистрироваться: Pixabay (ключ виден сразу после регистрации), Unsplash или Pexels.`, image: 'letter', buttons: [[{ text: 'Ключ Pixabay', data: 'k:pixabay' }, { text: 'Ключ Unsplash', data: 'k:unsplash' }], [{ text: 'Ключ Pexels', data: 'k:pexels' }], back(id)] };
-      return err(`Не получилось придумать концепт: ${esc(e instanceof Error ? e.message : 'ошибка')}`);
-    }
-  } else {
-    await emit({ text: '<b>Концепт</b>\nСнимаю скриншоты готового концепта…', image: 'letter', buttons: [] });
+  if (!apiKey) return { text: '<b>Концепт</b>\nНужен ключ Gemini: меню «Ключи».', image: 'letter', buttons: [back(id)] };
+  const { lang } = resolveLang(c, lead);
+  const note = async (t: string) => emit({ text: `<b>Концепт</b>\n${esc(t)}\nОбычно 1-2 минуты, подождите.`, image: 'letter', buttons: [] });
+  await note('Придумываю дизайн…');
+  let out;
+  try {
+    out = await generateConceptImages(
+      { db: c.db, fetch: c.fetch, apiKey, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); } },
+      lead, lang, note,
+    );
+  } catch (e) {
+    return err(`Не получилось нарисовать концепт: ${esc(e instanceof Error ? e.message : 'ошибка')}`);
   }
-  const url = c.conceptUrl({ lead_id: id, created_at: concept.created_at });
-  if (!url) return err('Нужен публичный адрес сервиса.');
-  const kinds: ShotKind[] = ['desktop', 'mobile'];
-  const shots = await Promise.allSettled(kinds.map((k) => takeScreenshot(c.fetch, url, k)));
-  const photos: NonNullable<Reply['photos']> = [];
-  const problems: string[] = [];
-  shots.forEach((r, i) => {
-    if (r.status === 'fulfilled') photos.push({ data: r.value, caption: `${SHOT[kinds[i]!].label}${lead.name ? `: ${lead.name}` : ''}` });
-    else problems.push(`${SHOT[kinds[i]!].label}: ${r.reason instanceof Error ? r.reason.message : 'ошибка'}`);
-  });
-  if (photos.length) await c.send(chatId, { photos });
-  const lines = [
-    `<b>Концепт для №${id}${lead.name ? `, ${esc(lead.name)}` : ''}</b> (${concept.lang.toUpperCase()})`,
-    photos.length ? `Скриншоты (${photos.length}) пришли в чат отдельными сообщениями: сохраните их и приложите к сообщению в WhatsApp или к письму.` : 'Скриншоты снять не вышло, но страницу можно открыть и снять экран самому.',
-    ...problems.map((p) => `⚠ ${esc(p)}`),
-    ...(info ? [esc(info)] : []),
-    ...(lead.name ? [] : ['Название бизнеса в концепт не подставлено (его хранит только Google), вместо него нейтральная надпись.']),
-    '',
-    '<i>Кнопка «Открыть страницу» показывает концепт вживую, ссылку можно отправить клиенту. «Новый вариант» придумает другой дизайн.</i>',
-  ];
+  const who = lead.name ? `: ${lead.name}` : '';
+  await c.send(chatId, { photos: [
+    { data: out.desktop.data, caption: `Десктоп${who}` },
+    { data: out.mobile.data, caption: `Телефон${who}` },
+  ] });
   return {
-    text: lines.join('\n'), image: 'letter',
-    buttons: [[{ text: 'Открыть страницу', url }], [{ text: 'Снять скриншоты заново', data: `cc:${id}` }, { text: 'Новый вариант', data: `ccn:${id}` }], back(id)],
+    text: [
+      `<b>Концепт для №${id}${lead.name ? `, ${esc(lead.name)}` : ''}</b> (${lang.toUpperCase()}, идея: ${esc(out.direction)})`,
+      'Две картинки пришли в чат отдельными сообщениями: сохраните их и приложите к сообщению в WhatsApp или к письму.',
+      '<i>Это набросок дизайна от нейросети, не готовый сайт. Надписи на картинке иногда содержат ошибки, проверьте их перед отправкой. «Новый вариант» нарисует другую идею.</i>',
+    ].join('\n'),
+    image: 'letter',
+    buttons: [[{ text: 'Новый вариант', data: `cc:${id}` }], [{ text: '‹ К лиду', data: `ld:${id}:a` }, MENU_BTN]],
   };
 }

@@ -389,7 +389,7 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     }
     case 'cc': case 'ccn': {
       if (id === null) return [];
-      return [await makeConcept(c, id, kind === 'ccn', emit, chatId)];
+      return [await makeConcept(c, id, emit, chatId)];
     }
     case 'dr': {
       if (id === null) return [];
