@@ -117,23 +117,52 @@ export function composeFinal(body: string, lang: Lang, s: Pick<AppSettings, 'sen
   return lines.join('\n');
 }
 
-export interface LetterDeps { db: Db; fetch: FetchFn; apiKey: string; settings: () => AppSettings; saveModel?: (m: string) => void; now?: () => Date }
+export interface LetterDeps { db: Db; fetch: FetchFn; apiKey: string; settings: () => AppSettings; saveModel?: (m: string) => void; now?: () => Date; sleep?: (ms: number) => Promise<void> }
 
-/** Запрос к Gemini; если сохранённой модели больше нет (404), берёт актуальную flash-модель и запоминает её. */
+/** Запасные модели на случай перегрузки или лимита выбранной (у каждой свои лимиты). */
+const FALLBACK_MODELS = ['gemini-2.5-flash-lite', 'gemini-flash-latest'];
+const TRANSIENT = new Set([500, 502, 503, 504]);
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Запрос к Gemini. 503/5xx (сервер перегружен): повторяет ту же модель с паузой, потом пробует запасные.
+ * 429 (лимит): сразу пробует запасную модель. 404 (модели больше нет): берёт актуальную flash-модель и запоминает её.
+ */
 async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
-  let model = d.settings().geminiModel;
-  let raw: unknown;
-  try {
-    raw = await generateJson(d.fetch, d.apiKey, model, prompt);
-  } catch (e) {
-    if (!(e instanceof LlmError && e.status === 404)) throw e;
-    const alt = await pickFlashModel(d.fetch, d.apiKey);
-    if (!alt || alt === model) throw e;
-    model = alt;
-    d.saveModel?.(alt);
-    raw = await generateJson(d.fetch, d.apiKey, model, prompt);
+  const sleep = d.sleep ?? realSleep;
+  const main = d.settings().geminiModel;
+  const queue = [main, ...FALLBACK_MODELS.filter((m) => m !== main)];
+  let lastErr: unknown;
+  let replaced = false;
+  for (let i = 0; i < queue.length; i++) {
+    const model = queue[i]!;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await generateJson(d.fetch, d.apiKey, model, prompt);
+      } catch (e) {
+        lastErr = e;
+        if (!(e instanceof LlmError)) throw e;
+        if (e.status === 404 && i === 0 && !replaced) {
+          replaced = true;
+          const alt = await pickFlashModel(d.fetch, d.apiKey);
+          if (alt && alt !== model) {
+            d.saveModel?.(alt);
+            queue[0] = alt;
+            i = -1; // начать заново с новой основной моделью
+          }
+          break;
+        }
+        if (e.status !== undefined && TRANSIENT.has(e.status) && attempt === 0) { await sleep(1500); continue; }
+        break; // 429, 404 запасной, повторная перегрузка: следующая модель
+      }
+    }
+    if (i === -1) continue;
+    if (lastErr instanceof LlmError && (lastErr.status === 400 || lastErr.status === 403)) throw lastErr; // ключ не принят, другие модели не помогут
   }
-  return raw;
+  if (lastErr instanceof LlmError && lastErr.status !== undefined && TRANSIENT.has(lastErr.status)) {
+    throw new LlmError('Gemini сейчас перегружен (503), я перебрал несколько моделей. Нажмите ещё раз через минуту', lastErr.status);
+  }
+  throw lastErr;
 }
 
 export async function generateLetter(d: LetterDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<Letter> {

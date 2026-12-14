@@ -138,6 +138,22 @@ describe('письма', () => {
     await generateLetter({ db: t.db, fetch: f, apiKey: 'K', settings: t.settings, saveModel: (m) => { saved = m; } }, getLead(t.db, t.id)!, undefined, 'en');
     expect(saved).toBe('gemini-9.0-flash');
   });
+  it('503: повторяет, потом пробует запасную модель', async () => {
+    const t = setupLead();
+    const ok = jsonResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({ subject: 'Tēma', body: 'Labdien! '.repeat(8) }) }] } }] });
+    const f = fakeFetch((url) => (url.includes('gemini-2.5-flash:') ? jsonResponse({}, 503) : ok));
+    const sleeps: number[] = [];
+    await generateLetter({ db: t.db, fetch: f, apiKey: 'K', settings: t.settings, sleep: async (ms) => { sleeps.push(ms); } }, getLead(t.db, t.id)!, undefined, 'en');
+    expect(f.calls.filter((c) => c.url.includes('gemini-2.5-flash:')).length).toBe(2);
+    expect(f.calls.at(-1)!.url).toContain('gemini-2.5-flash-lite:');
+    expect(sleeps).toEqual([1500]);
+  });
+  it('503 на всех моделях: понятное сообщение', async () => {
+    const t = setupLead();
+    const f = fakeFetch(() => jsonResponse({}, 503));
+    await expect(generateLetter({ db: t.db, fetch: f, apiKey: 'K', settings: t.settings, sleep: async () => {} }, getLead(t.db, t.id)!, undefined, 'en')).rejects.toThrow(/перегружен/);
+    expect(latestLetter(t.db, t.id)).toBeUndefined();
+  });
   it('пустой или битый ответ Gemini даёт понятную ошибку и не сохраняется', async () => {
     const t = setupLead();
     await expect(generateLetter({ db: t.db, fetch: gemini({ subject: 'x', body: '' }), apiKey: 'K', settings: t.settings }, getLead(t.db, t.id)!, undefined, 'lv')).rejects.toThrow(/пустое/);
