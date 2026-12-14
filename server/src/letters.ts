@@ -71,20 +71,20 @@ const HUMAN_STYLE = [
   'The message must SELL the idea of a website and make them want a reply. Do not only describe what you saw. Structure: (1) one short hook from the verified facts, (2) what a professional website would give THEM, (3) one concrete thing you would build for this exact kind of business, (4) an easy next step.',
   'Benefits to use (pick two, phrase them naturally, they are general truths, not claims about this business): new customers who search on Google find them, a first impression of a professional business people trust, standing out from competitors, their own place that they control instead of depending on social networks, easy contact or booking in one tap, the menu, prices or portfolio shown beautifully.',
   'Concrete thing for this kind of business: for example for a cafe a stylish menu with photos and a reservation button, for a salon services, prices and online booking, for a shop the products and a clear route to buy. Choose by the Business line.',
-  'Never invent numbers, statistics, percentages, guarantees, prices, deadlines, discounts or facts about the business. Never say they are losing money or customers. Do not judge the business.',
-  'Next step: invite them to see how it could look for them, for example "Want me to show how it could look for you?" or offer a couple of your projects. One short question, easy to answer yes or no.',
+  'Never invent numbers, statistics, percentages, guarantees, prices, deadlines, discounts or facts about the business. The ONE offer you make, and it is real, is exactly this: you will make a concept (a design mockup of their website) for free, and only if they like it you will discuss the details and the price. Never promise anything else for free, never name a price. Never say they are losing money or customers. Do not judge the business.',
+  'Next step: the free concept is the hook and MUST be in the message, in your own natural words: you will make a concept for them for free, and if they like it, you will discuss the details and the price together. Make clear there is no obligation. Then one short question, easy to answer yes or no, for example whether they would like to see such a concept.',
   'Do not introduce yourself by name (the name is added automatically), but say in half a sentence what you do: you build professional websites with a modern, carefully crafted design (never "small", "simple", "cheap" or "basic" websites). Refer to the real kind of business from the Business line, never to the business in the example.',
 ].map((l) => '- ' + l).join('\n');
 
 const WA_EXAMPLE: Record<Lang, string> = {
-  lv: 'Labdien! Esmu tīmekļa dizainers, veidoju profesionālas mājaslapas ar mūsdienīgu dizainu. Redzu, ka jūsu salons internetā ir tikai sociālajos tīklos. Laba mājaslapa ļauj, lai jūs atrod arī tie, kas meklē Google, un uzreiz atstāj profesionāļu iespaidu, kam var uzticēties. Varu uztaisīt lapu ar pakalpojumiem, cenām un pierakstu vienā pieskārienā. Parādīt, kā tā varētu izskatīties jums?',
-  ru: 'Здравствуйте! Я веб-дизайнер, делаю профессиональные сайты с современным дизайном. Вижу, что ваш салон в интернете есть только в соцсетях. Хороший сайт делает так, что вас находят и те, кто ищет в Google, и сразу создаёт впечатление профессионалов, которым можно доверять. Могу сделать страницу с услугами, ценами и записью в одно касание. Показать, как это могло бы выглядеть у вас?',
-  en: 'Hi! I am a web designer and I build professional websites with a modern design. I see your salon is only on social media. A good website lets people who search on Google find you and instantly looks like a professional business they can trust. I can build a page with your services, prices and booking in one tap. Want me to show how it could look for you?',
+  lv: 'Labdien! Esmu tīmekļa dizainers, veidoju profesionālas mājaslapas ar mūsdienīgu dizainu. Redzu, ka jūsu salons internetā ir tikai sociālajos tīklos. Laba mājaslapa ļauj, lai jūs atrod arī tie, kas meklē Google, un uzreiz atstāj profesionāļu iespaidu, kam var uzticēties. Varu uztaisīt lapu ar pakalpojumiem, cenām un pierakstu vienā pieskārienā. Jums šādu koncepciju uztaisīšu bez maksas, un, ja patiks, tad pārrunāsim detaļas un cenu. Vai vēlaties redzēt?',
+  ru: 'Здравствуйте! Я веб-дизайнер, делаю профессиональные сайты с современным дизайном. Вижу, что ваш салон в интернете есть только в соцсетях. Хороший сайт делает так, что вас находят и те, кто ищет в Google, и сразу создаёт впечатление профессионалов, которым можно доверять. Могу сделать страницу с услугами, ценами и записью в одно касание. Концепт для вас сделаю бесплатно, а если понравится, обсудим детали и цену. Хотите посмотреть?',
+  en: 'Hi! I am a web designer and I build professional websites with a modern design. I see your salon is only on social media. A good website lets people who search on Google find you and instantly looks like a professional business they can trust. I can build a page with your services, prices and booking in one tap. I will make a concept for you for free, and if you like it we can talk about the details and the price. Would you like to see it?',
 };
 const EMAIL_EXAMPLE: Record<Lang, string> = {
-  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju profesionālas mājaslapas ar mūsdienīgu, rūpīgi izstrādātu dizainu. Redzu, ka jūsu salons internetā ir tikai sociālajos tīklos. Tur ir grūti izcelties, un cilvēki, kas meklē salonu Google, jūs var nepamanīt.\n\nLaba mājaslapa dod jums savu vietu, kuru kontrolējat paši: stilīgi parādīti pakalpojumi un cenas, pieraksts vienā pieskārienā un profesionāla pirmā iespaida sajūta jaunajiem klientiem. Varu uzzīmēt, kā tā varētu izskatīties tieši jums. Parādīt?',
-  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю профессиональные сайты с современным, продуманным дизайном. Вижу, что ваш салон в интернете есть только в соцсетях. Там сложно выделиться, а те, кто ищет салон через Google, могут вас не заметить.\n\nХороший сайт даёт вам собственное место, которое вы контролируете: красиво поданные услуги и цены, запись в одно касание и сильное первое впечатление у новых клиентов. Могу показать, как он мог бы выглядеть именно у вас. Показать?',
-  en: 'Hello!\n\nI am a web designer and I build professional websites with a modern, carefully crafted design. I see your salon is only on social media. It is hard to stand out there, and people who search for a salon on Google may not find you.\n\nA good website gives you a place of your own that you control: services and prices presented beautifully, booking in one tap, and a strong first impression for new clients. I can show you how it could look for you. Shall I?',
+  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju profesionālas mājaslapas ar mūsdienīgu, rūpīgi izstrādātu dizainu. Redzu, ka jūsu salons internetā ir tikai sociālajos tīklos. Tur ir grūti izcelties, un cilvēki, kas meklē salonu Google, jūs var nepamanīt.\n\nLaba mājaslapa dod jums savu vietu, kuru kontrolējat paši: stilīgi parādīti pakalpojumi un cenas, pieraksts vienā pieskārienā un profesionāla pirmā iespaida sajūta jaunajiem klientiem. Koncepciju tieši jums uztaisīšu bez maksas, un, ja tā patiks, tad pārrunāsim detaļas un cenu. Vai vēlaties to redzēt?',
+  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю профессиональные сайты с современным, продуманным дизайном. Вижу, что ваш салон в интернете есть только в соцсетях. Там сложно выделиться, а те, кто ищет салон через Google, могут вас не заметить.\n\nХороший сайт даёт вам собственное место, которое вы контролируете: красиво поданные услуги и цены, запись в одно касание и сильное первое впечатление у новых клиентов. Концепт именно для вас сделаю бесплатно, а если понравится, обсудим детали и цену. Хотите посмотреть?',
+  en: 'Hello!\n\nI am a web designer and I build professional websites with a modern, carefully crafted design. I see your salon is only on social media. It is hard to stand out there, and people who search for a salon on Google may not find you.\n\nA good website gives you a place of your own that you control: services and prices presented beautifully, booking in one tap, and a strong first impression for new clients. I will make a concept for you for free, and if you like it, we can talk about the details and the price. Would you like to see it?',
 };
 
 export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
@@ -101,8 +101,8 @@ export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, la
     HUMAN_STYLE,
     ``,
     `Rules:`,
-    `- 90 to 130 words, 2 short paragraphs after a short greeting. Address the company in general, not a named person.`,
-    `- Hook from one or two facts as your own observation, then the benefits and the concrete thing you would build, then the next step. Offer a professional website with a modern design, or a redesign of the current one.`,
+    `- 100 to 140 words, 2 short paragraphs after a short greeting. Address the company in general, not a named person.`,
+    `- Hook from one or two facts as your own observation, then the benefits and the concrete thing you would build, then the free concept offer. Offer a professional website with a modern design, or a redesign of the current one.`,
     `- Persuasive and warm, no pressure, no flattery, no empty buzzwords.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
@@ -209,8 +209,8 @@ export function buildWaPrompt(lead: Lead, analysis: StoredAnalysis | undefined, 
     HUMAN_STYLE,
     ``,
     `Rules:`,
-    `- 4 to 5 short sentences, 350 to 480 characters in total, one paragraph.`,
-    `- Hook from one fact as your own observation, then two benefits for them, then the concrete thing you would build, then the next step question. Offer a professional website with a modern design or a redesign.`,
+    `- 5 to 6 short sentences, 420 to 560 characters in total, one paragraph.`,
+    `- Hook from one fact as your own observation, then two benefits for them, then the concrete thing you would build, then the free concept offer as a question. Offer a professional website with a modern design or a redesign.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis, no links, no signature, no sender name, no unsubscribe text, they are added automatically.`,
     `Example of the right tone (different business, do not copy the facts or the wording, only the feel):`,
@@ -230,7 +230,7 @@ export async function generateWaMessage(d: LetterDeps, lead: Lead, analysis: Sto
   const raw = await askModel(d, buildWaPrompt(lead, analysis, lang));
   const o = raw as { body?: unknown };
   if (typeof o?.body !== 'string' || o.body.trim().length < 30) throw new LlmError('Gemini вернул пустое сообщение, попробуйте ещё раз');
-  if (o.body.length > 650) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
+  if (o.body.length > 760) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
   const body = composeWa(o.body, lang, d.settings());
   if (hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
   const now = (d.now?.() ?? new Date()).toISOString();
@@ -249,7 +249,7 @@ export function buildReminderPrompt(lead: Lead, lang: Lang, kind: 'wa' | 'email'
     `Rules:`,
     kind === 'wa' ? `- 2 short sentences, at most 200 characters in total.` : `- 40 to 80 words. Short greeting, address the company in general, not a named person.`,
     `- Sound like a real person nudging a busy acquaintance: light, friendly, a bit informal, natural everyday phrasing, nothing translated word for word. Never use stiff phrases like "I am reminding you" or "following up on my offer".`,
-    `- Mention that you wrote a few days ago, say it is fine if they have been busy, and ask one tiny question, whether they would like to see a couple of examples. Do not repeat the whole offer.`,
+    `- Mention that you wrote a few days ago, say it is fine if they have been busy, and ask one tiny question, whether they would like to see the concept. Remind in one short phrase that the concept is free and without obligation. Do not repeat the whole offer.`,
     `- No pressure, no urgency, no discounts, no invented facts, no numbers.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
