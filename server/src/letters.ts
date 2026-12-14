@@ -3,7 +3,7 @@ import type { AppSettings } from './settings.js';
 import type { Lead } from './leads.js';
 import type { StoredAnalysis } from './analyze.js';
 import { categoryByKey } from './categories.js';
-import { generateJson, LlmError, pickFlashModel } from './llm.js';
+import { generateJson, LlmError, listFlashModels, pickFlashModel } from './llm.js';
 import type { FetchFn } from './sources/types.js';
 
 export type Lang = 'lv' | 'ru' | 'en';
@@ -131,11 +131,13 @@ const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
   const sleep = d.sleep ?? realSleep;
   const main = d.settings().geminiModel;
-  const queue = [main, ...FALLBACK_MODELS.filter((m) => m !== main)];
+  const queue = [main];
+  let extended = false; // список моделей аккаунта подгружаем один раз, когда основная не справилась
+  const MAX_MODELS = 6;
   let lastErr: unknown;
   let replaced = false;
   const tried: string[] = [];
-  for (let i = 0; i < queue.length; i++) {
+  for (let i = 0; i < queue.length && i < MAX_MODELS; i++) {
     const model = queue[i]!;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -159,6 +161,12 @@ async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
       }
     }
     if (i === -1) continue;
+    if (!extended && i === 0) {
+      extended = true;
+      const listed = await listFlashModels(d.fetch, d.apiKey);
+      const rest = [...listed, ...FALLBACK_MODELS].filter((m, k, arr) => m !== queue[0] && arr.indexOf(m) === k);
+      queue.push(...rest);
+    }
     if (lastErr instanceof LlmError && (lastErr.status === 400 || lastErr.status === 403)) throw lastErr; // ключ не принят, другие модели не помогут
   }
   if (lastErr instanceof LlmError && lastErr.status !== undefined && TRANSIENT.has(lastErr.status)) {

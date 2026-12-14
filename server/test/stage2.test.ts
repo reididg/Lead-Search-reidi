@@ -148,6 +148,15 @@ describe('письма', () => {
     expect(f.calls.at(-1)!.url).toContain('gemini-2.5-flash-lite:');
     expect(sleeps).toEqual([1500]);
   });
+  it('основная модель перегружена: берёт следующие модели из списка аккаунта', async () => {
+    const t = setupLead();
+    const ok = jsonResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({ subject: 'Tēma', body: 'Labdien! '.repeat(8) }) }] } }] });
+    const list = jsonResponse({ models: ['gemini-3.8-flash', 'gemini-3.0-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].map((n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] })) });
+    const f = fakeFetch((url) => (url.includes('/models?pageSize') ? list : url.includes('gemini-2.5-flash:') ? ok : jsonResponse({}, 503)));
+    const settings = () => ({ ...t.settings(), geminiModel: 'gemini-3.8-flash' });
+    await generateLetter({ db: t.db, fetch: f, apiKey: 'K', settings, sleep: async () => {} }, getLead(t.db, t.id)!, undefined, 'en');
+    expect(f.calls.at(-1)!.url).toContain('gemini-2.5-flash:');
+  });
   it('503 на всех моделях: понятное сообщение', async () => {
     const t = setupLead();
     const f = fakeFetch(() => jsonResponse({}, 503));

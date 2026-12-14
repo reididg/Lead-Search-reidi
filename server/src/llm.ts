@@ -12,16 +12,23 @@ const explain = (status: number): string =>
   status === 404 ? 'модель не найдена' :
   `Gemini ответил ${status}`;
 
+/** Все доступные flash-модели (обычные и lite), новые раньше старых; обычная раньше lite той же версии. */
+export async function listFlashModels(fetchFn: FetchFn, apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetchFn(`${BASE}/models?pageSize=200`, { method: 'GET', headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) return [];
+    const j = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+    return (j.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent') && /^models\/gemini-[\d.]+-flash(-lite)?$/.test(m.name))
+      .map((m) => m.name.replace('models/', ''))
+      .sort((a, b) => parseFloat(b.split('-')[1]!) - parseFloat(a.split('-')[1]!) || a.length - b.length);
+  } catch { return []; }
+}
+
 /** Подбор актуальной flash-модели, если выбранная недоступна. */
 export async function pickFlashModel(fetchFn: FetchFn, apiKey: string): Promise<string | null> {
-  const res = await fetchFn(`${BASE}/models?pageSize=200`, { method: 'GET', headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) return null;
-  const j = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
-  const ok = (j.models ?? [])
-    .filter((m) => m.supportedGenerationMethods?.includes('generateContent') && /^models\/gemini-[\d.]+-flash$/.test(m.name))
-    .map((m) => m.name.replace('models/', ''))
-    .sort((a, b) => parseFloat(b.split('-')[1]!) - parseFloat(a.split('-')[1]!));
-  return ok[0] ?? null;
+  const all = await listFlashModels(fetchFn, apiKey);
+  return all.find((m) => !m.endsWith('-lite')) ?? null;
 }
 
 const SCHEMA = { type: 'OBJECT', properties: { subject: { type: 'STRING' }, body: { type: 'STRING' } }, required: ['subject', 'body'] };
