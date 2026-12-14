@@ -61,23 +61,52 @@ export function factsForPrompt(lead: Lead, analysis?: StoredAnalysis): string[] 
   return out.slice(0, 4);
 }
 
+
+/** Общие правила «живого» тона для всех сообщений. */
+const HUMAN_STYLE = [
+  'Voice: you are a real person writing to a neighbour business, not a company sending a template. Warm, relaxed, a little informal, but still polite.',
+  'Write the way a native speaker texts: natural everyday phrasing, short sentences, nothing translated word for word from English. If a phrase sounds stiff or bureaucratic, say it simpler.',
+  'Forbidden cold phrases: "I would like to offer you my services", "I noticed that you do not have", "publicly you have no website", "at your convenience", "best offer", "cooperation", "services".',
+  'Never start with the business name as a greeting (wrong: "Hello, Brokastnica!"). Greet simply ("Labdien!", "Здравствуйте!", "Hi!") and mention the business name inside a sentence, only if it sounds natural.',
+  'Be specific and human: say what you actually did (for example "I searched for your cafe online and could not find your own website") and why it matters to THEM in one plain sentence (for example "people check the menu and opening hours on their phone before they come").',
+  'Do not announce a problem, do not judge the business. Sound curious and helpful, like offering a hand.',
+  'End with one tiny, easy question that is simple to answer with one word, for example whether they would like you to send a couple of examples.',
+  'Do not introduce yourself by name (the name is added automatically), but say in half a sentence what you do, for example "I make websites for small businesses".',
+].map((l) => '- ' + l).join('\n');
+
+const WA_EXAMPLE: Record<Lang, string> = {
+  lv: 'Labdien! Es veidoju mājaslapas mazajiem uzņēmumiem. Meklēju jūsu kafejnīcu internetā un neatradu savu lapu, bet cilvēki taču pirms ierašanās parasti paskatās telefonā ēdienkarti un darba laiku. Ja gribat, varu atsūtīt pāris piemērus, bez saistībām?',
+  ru: 'Здравствуйте! Я делаю сайты для небольших бизнесов. Поискал вашу кофейню в интернете и не нашёл отдельного сайта, а люди ведь обычно смотрят меню и часы работы в телефоне перед тем, как прийти. Если интересно, могу скинуть пару примеров, без обязательств?',
+  en: 'Hi! I make websites for small local businesses. I looked for your cafe online and could not find a site of your own, and most people check the menu and opening hours on their phone before they come. Would you like me to send a couple of examples, no strings attached?',
+};
+const EMAIL_EXAMPLE: Record<Lang, string> = {
+  lv: 'Labdien!\n\nEsmu tīmekļa dizainers un veidoju mājaslapas mazajiem uzņēmumiem. Meklēju jūsu kafejnīcu internetā un neatradu atsevišķu mājaslapu. Tā ir žēl, jo cilvēki pirms ierašanās bieži paskatās telefonā ēdienkarti, darba laiku un to, kā pie jums nokļūt.\n\nVarētu uztaisīt vienkāršu, glītu lapu, kas labi izskatās telefonā un ātri ielādējas. Ja interesē, atsūtīšu pāris savu darbu piemēru. Vai tas būtu noderīgi?',
+  ru: 'Здравствуйте!\n\nЯ веб-дизайнер, делаю сайты для небольших бизнесов. Искал вашу кофейню в интернете и не нашёл отдельного сайта. Жаль, ведь люди перед тем как зайти обычно смотрят в телефоне меню, часы работы и как добраться.\n\nМогу сделать простую аккуратную страницу, которая хорошо выглядит на телефоне и быстро открывается. Если интересно, пришлю пару своих работ. Было бы вам это полезно?',
+  en: 'Hello!\n\nI am a web designer and I make websites for small businesses. I looked for your cafe online and could not find a separate website. That is a pity, because people usually check the menu, opening hours and directions on their phone before they visit.\n\nI could build a simple, clean page that looks good on a phone and loads fast. If you are interested, I will send a couple of my projects. Would that be useful?',
+};
+
 export function buildPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
   const cat = categoryByKey(lead.category)?.label ?? lead.category;
   const facts = factsForPrompt(lead, analysis);
   return [
-    `You write a short, polite first email from a freelance web designer to a local business in Latvia.`,
-    `Write in ${LANG_NAME[lang]}. Use the formal "you" form.`,
+    `You write a first email from a freelance web designer to a local business in Latvia. It must read like a real person wrote it by hand, not like a mass mailing.`,
+    `Write in ${LANG_NAME[lang]}. Use the polite "you" form (Latvian "jūs", Russian "вы"), but keep the tone friendly.`,
     `Business: ${lead.name ?? 'the business'}, city: ${lead.city}, kind of business: ${cat}.`,
     `Verified facts. Use ONLY these, never invent anything else, no numbers, no claims about the business beyond them:`,
     ...facts.map((f) => `- ${f}`),
     ``,
+    `Style:`,
+    HUMAN_STYLE,
+    ``,
     `Rules:`,
-    `- 80 to 130 words. Address the company in general, not a named person, with a short greeting.`,
-    `- Mention at most two of the facts, kindly and concretely. No criticism, no pressure, no flattery.`,
-    `- Offer to make a simple modern website or to refresh the current one, and ask whether they would like to see examples.`,
+    `- 70 to 110 words, 2 short paragraphs after a short greeting. Address the company in general, not a named person.`,
+    `- Use one or two of the facts, phrased as your own observation in plain words, then offer a simple modern website or a refresh of the current one.`,
+    `- No criticism, no pressure, no flattery, no sales buzzwords.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,
-    `Return JSON only: {"subject": "max 60 characters", "body": "the email text"}.`,
+    `Example of the right tone (different business, do not copy the facts or the wording, only the feel):`,
+    EMAIL_EXAMPLE[lang],
+    `Return JSON only: {"subject": "max 50 characters, short and human, like a note from a person, not an advert", "body": "the email text"}.`,
   ].join('\n');
 }
 
@@ -120,26 +149,31 @@ export async function generateLetter(d: LetterDeps, lead: Lead, analysis: Stored
 }
 
 const OPT_OUT_WA: Record<Lang, string> = {
-  lv: 'Ja nav aktuāli, atbildiet «Nē».',
-  ru: 'Если неинтересно, ответьте «Нет».',
-  en: 'If not relevant, just reply “No”.',
+  lv: 'Ja nav aktuāli, vienkārši atbildiet «Nē», un vairs netraucēšu.',
+  ru: 'Если неактуально, просто ответьте «Нет», и я больше не напишу.',
+  en: 'If it is not relevant, just reply “No” and I will not write again.',
 };
 
 export function buildWaPrompt(lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): string {
   const cat = categoryByKey(lead.category)?.label ?? lead.category;
   const facts = factsForPrompt(lead, analysis);
   return [
-    `You write a very short first WhatsApp message from a freelance web designer to a local business in Latvia.`,
-    `Write in ${LANG_NAME[lang]}. Use the formal "you" form.`,
+    `You write a first WhatsApp message from a freelance web designer to a local business in Latvia. It must read like a real person typed it on their phone, not like a template.`,
+    `Write in ${LANG_NAME[lang]}. Use the polite "you" form (Latvian "jūs", Russian "вы"), but keep the tone friendly.`,
     `Business: ${lead.name ?? 'the business'}, city: ${lead.city}, kind of business: ${cat}.`,
     `Verified facts. Use ONLY these, never invent anything else, no numbers, no claims about the business beyond them:`,
     ...facts.map((f) => `- ${f}`),
     ``,
+    `Style:`,
+    HUMAN_STYLE,
+    ``,
     `Rules:`,
-    `- 2 to 3 short sentences, at most 230 characters in total. Start with a short greeting, address the company in general.`,
-    `- Say you are a web designer, mention at most one of the facts kindly, offer a simple modern website or a refresh, and ask if they would like to see examples.`,
+    `- 3 to 4 short sentences, 250 to 350 characters in total, one paragraph.`,
+    `- Use one fact as your own observation in plain words, say in half a sentence why it matters to them, offer a simple modern website or a refresh, and ask the tiny question.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis, no links, no signature, no sender name, no unsubscribe text, they are added automatically.`,
+    `Example of the right tone (different business, do not copy the facts or the wording, only the feel):`,
+    WA_EXAMPLE[lang],
     `Return JSON only: {"body": "the message text"}.`,
   ].join('\n');
 }
@@ -155,7 +189,7 @@ export async function generateWaMessage(d: LetterDeps, lead: Lead, analysis: Sto
   const raw = await askModel(d, buildWaPrompt(lead, analysis, lang));
   const o = raw as { body?: unknown };
   if (typeof o?.body !== 'string' || o.body.trim().length < 30) throw new LlmError('Gemini вернул пустое сообщение, попробуйте ещё раз');
-  if (o.body.length > 420) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
+  if (o.body.length > 520) throw new LlmError('Сообщение получилось слишком длинным, попробуйте ещё раз');
   const body = composeWa(o.body, lang, d.settings());
   if (hasBadDash(body.replace(/https?:\/\/\S+/g, ''))) throw new LlmError('В тексте остались тире, попробуйте ещё раз');
   const now = (d.now?.() ?? new Date()).toISOString();
@@ -173,7 +207,8 @@ export function buildReminderPrompt(lead: Lead, lang: Lang, kind: 'wa' | 'email'
     ``,
     `Rules:`,
     kind === 'wa' ? `- 2 short sentences, at most 200 characters in total.` : `- 40 to 80 words. Short greeting, address the company in general, not a named person.`,
-    `- Remind kindly about the earlier message, ask whether they had a chance to look at it, and offer to send examples. Do not repeat the whole offer.`,
+    `- Sound like a real person nudging a busy acquaintance: light, friendly, a bit informal, natural everyday phrasing, nothing translated word for word. Never use stiff phrases like "I am reminding you" or "following up on my offer".`,
+    `- Mention that you wrote a few days ago, say it is fine if they have been busy, and ask one tiny question, whether they would like to see a couple of examples. Do not repeat the whole offer.`,
     `- No pressure, no urgency, no discounts, no invented facts, no numbers.`,
     `- Never use any dash characters: no em dash, no en dash, no hyphen used as a dash. Use commas or full stops instead.`,
     `- No emojis. Do not write a signature, links, the sender name, or any unsubscribe text, they are added automatically.`,

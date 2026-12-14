@@ -262,7 +262,7 @@ describe('конвейер и бот', () => {
     expect((letter.buttons ?? []).flat()[0]).toMatchObject({ data: `lg:${t.id}:y` }); // подтверждение стоит первой кнопкой
     const ask = screen(await t.cb(`dr:${t.id}`));
     expect(ask.text).toMatch(/Сначала подтвердите, что это юрлицо/);
-    expect(ask.text.length).toBeLessThan(700); // короткий экран, а не длинное письмо
+    expect((ask.text ?? "").length).toBeLessThan(700); // короткий экран, а не длинное письмо
     expect((ask.buttons ?? []).flat().map((b) => b.data)).toEqual([`lg:${t.id}:y`, `lg:${t.id}:n`, `lt:${t.id}`]);
     expect(t.i.appended).toHaveLength(0);
     await t.cb(`lg:${t.id}:y`);
