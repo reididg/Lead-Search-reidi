@@ -39,6 +39,8 @@ export interface BotCtx {
   imap: ImapFactory;
   pairing: { code: string; limiter: FailLimiter };
   runSearch: (opts?: { force?: boolean }) => Promise<SearchReport>;
+  /** Адрес страницы, которая открывает письмо в почте (нужен публичный адрес сервиса). */
+  mailUrl?: (letterId: number) => string | undefined;
   /** Отправка отдельного сообщения. Используется только для уведомлений о новых лидах. */
   send: (chatId: number, r: Reply) => Promise<void>;
   jobs: () => unknown[];

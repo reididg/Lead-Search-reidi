@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Db } from './db.js';
@@ -34,6 +34,11 @@ export class SecretStore {
     const d = createDecipheriv('aes-256-gcm', this.key, iv);
     d.setAuthTag(tag);
     return Buffer.concat([d.update(body), d.final()]).toString('utf8');
+  }
+
+  /** Подпись для ссылок (24 hex-символа), зависит от ключа шифрования. */
+  sign(data: string): string {
+    return createHmac('sha256', this.key).update(data).digest('hex').slice(0, 24);
   }
 
   /** Ключ есть и читается. Запись, которую не удаётся расшифровать (сменился ключ шифрования), считается отсутствующей: так бот просит ввести её заново, а не падает. */

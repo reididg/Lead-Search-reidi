@@ -49,9 +49,13 @@ function notes(c: BotCtx, l: Lead): string[] {
   return out;
 }
 
-export function letterButtons(l: Lead, drafted: boolean): Btn[][] {
+/** Ссылка «открыть письмо в почте» только там, где письмо вообще можно отправлять: есть адрес, юрлицо, компания не отказала. */
+export const canMail = (l: Lead) => !!l.email && mayEmail(l.legal_state) && l.status !== 'declined' && l.status !== 'noreply';
+
+export function letterButtons(l: Lead, drafted: boolean, mailLink?: string): Btn[][] {
   const id = l.id;
   const rows: Btn[][] = [
+    ...(mailLink && canMail(l) ? [[{ text: 'Открыть письмо в почте', url: mailLink }]] : []),
     [{ text: drafted ? 'Черновик создан' : 'Создать черновик в Gmail', data: `dr:${id}` }],
     [{ text: 'LV', data: `lt:${id}:lv` }, { text: 'RU', data: `lt:${id}:ru` }, { text: 'EN', data: `lt:${id}:en` }],
     [{ text: 'Править тему', data: `ed:${id}:s` }, { text: 'Править текст', data: `ed:${id}:b` }],
@@ -61,7 +65,7 @@ export function letterButtons(l: Lead, drafted: boolean): Btn[][] {
   if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') fix.push({ text: 'Это SIA или AS', data: `lg:${id}:y` });
   if (l.legal_state !== 'not_entity') fix.push({ text: 'Это не юрлицо', data: `lg:${id}:n` });
   if (fix.length) rows.push(fix);
-  if (drafted) rows.push([{ text: 'Отправил', data: `st:${id}:sent` }, { text: 'Отказ', data: `st:${id}:declined` }]);
+  rows.push([{ text: 'Отправил', data: `st:${id}:sent` }, { text: 'Отказ', data: `st:${id}:declined` }]);
   rows.push(back(id));
   return rows;
 }
@@ -76,10 +80,10 @@ export function letterPreview(c: BotCtx, l: Lead, letter: Letter, notice?: strin
     '',
     esc(letter.body),
     '',
-    '<i>Письмо уходит только после того, как вы сами откроете черновик в Gmail и нажмёте «Отправить».</i>',
+    '<i>Нажмите «Открыть письмо в почте»: Gmail откроется с готовым письмом, останется нажать «Отправить». Бот сам ничего не отправляет. После отправки нажмите «Отправил».</i>',
     ...notes(c, l).map((n) => `⚠ ${esc(n)}`),
   ];
-  return { text: lines.join('\n'), image: 'letter', buttons: letterButtons(l, !!letter.draft_at) };
+  return { text: lines.join('\n'), image: 'letter', buttons: letterButtons(l, !!letter.draft_at, c.mailUrl?.(letter.id)) };
 }
 
 const fail = (id: number, text: string): Reply => ({ text, image: 'letter', buttons: [back(id)] });
@@ -227,13 +231,16 @@ export type RemindKind = 'wa' | 'email';
 const reChannel = (k: RemindKind): Channel => (k === 'wa' ? 'wa_re' : 'email_re');
 const reCode = (k: RemindKind) => (k === 'wa' ? 'rw' : 'rl');
 
-export function reminderButtons(l: Lead, letter: Letter, kind: RemindKind): Btn[][] {
+export function reminderButtons(l: Lead, letter: Letter, kind: RemindKind, mailLink?: string): Btn[][] {
   const id = l.id, code = reCode(kind);
   const rows: Btn[][] = [];
   if (kind === 'wa') {
     const link = l.whatsapp ? (waLink(l.whatsapp, letter.body) ?? waUrl(l.whatsapp)) : null;
     if (link) rows.push([{ text: 'Открыть WhatsApp с текстом', url: link }]);
-  } else rows.push([{ text: letter.draft_at ? 'Черновик создан' : 'Создать черновик в Gmail', data: `dr:${id}:re` }]);
+  } else {
+    if (mailLink && canMail(l)) rows.push([{ text: 'Открыть письмо в почте', url: mailLink }]);
+    rows.push([{ text: letter.draft_at ? 'Черновик создан' : 'Создать черновик в Gmail', data: `dr:${id}:re` }]);
+  }
   rows.push([{ text: 'LV', data: `${code}:${id}:lv` }, { text: 'RU', data: `${code}:${id}:ru` }, { text: 'EN', data: `${code}:${id}:en` }]);
   rows.push([{ text: 'Править текст', data: `ed:${id}:${code}` }]);
   if (!mayEmail(l.legal_state) && l.legal_state !== 'not_entity') rows.push([{ text: 'Это SIA или AS', data: `lg:${id}:y${code}` }]);
@@ -254,11 +261,11 @@ export function reminderPreview(c: BotCtx, l: Lead, letter: Letter, kind: Remind
     '',
     wa
       ? '<i>Нажмите «Открыть WhatsApp с текстом» и отправьте сообщение сами, потом нажмите «Отправил напоминание».</i>'
-      : '<i>Письмо уходит только после того, как вы сами откроете черновик в Gmail и нажмёте «Отправить».</i>',
+      : '<i>Нажмите «Открыть письмо в почте», отправьте письмо сами, потом нажмите «Отправил напоминание».</i>',
     ...(wa && l.whatsapp && waLink(l.whatsapp, letter.body) === null ? ['⚠ Текст слишком длинный для ссылки: чат откроется пустым, скопируйте текст выше.'] : []),
     ...(mayEmail(l.legal_state) ? [] : [`⚠ ${esc(LEGAL_LABEL[l.legal_state])}.${l.legal_state === 'not_entity' ? ' Писать физлицам без согласия нельзя.' : ' Если это SIA или AS, подтвердите кнопкой ниже.'}`]),
   ];
-  return { text: lines.join('\n'), image: 'letter', buttons: reminderButtons(l, letter, kind) };
+  return { text: lines.join('\n'), image: 'letter', buttons: reminderButtons(l, letter, kind, c.mailUrl?.(letter.id)) };
 }
 
 export function showReminder(c: BotCtx, id: number, kind: RemindKind, notice?: string): Reply {

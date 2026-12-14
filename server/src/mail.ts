@@ -56,16 +56,23 @@ const explain = (e: unknown): string => {
 };
 
 /** Кладёт письмо в «Черновики» Gmail. Отправка никогда не выполняется автоматически. */
-export async function saveDraft(user: string, pass: string, msg: MailMessage, factory: ImapFactory = realImap): Promise<void> {
+export async function saveDraft(user: string, pass: string, msg: MailMessage, factory: ImapFactory = realImap, timeoutMs = 25_000): Promise<void> {
   const client = factory(user, pass);
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('Gmail не ответил за 25 секунд. Возможно, хостинг блокирует доступ к почте: откройте письмо кнопкой «Открыть письмо в почте».')), timeoutMs); });
   try {
-    await client.connect();
-    const boxes = await client.list();
-    const drafts = boxes.find((b) => b.specialUse === '\\Drafts')?.path ?? '[Gmail]/Drafts';
-    await client.append(drafts, buildMime(msg), ['\\Draft', '\\Seen']);
+    await Promise.race([(async () => {
+      await client.connect();
+      const boxes = await client.list();
+      const drafts = boxes.find((b) => b.specialUse === '\\Drafts')?.path ?? '[Gmail]/Drafts';
+      await client.append(drafts, buildMime(msg), ['\\Draft', '\\Seen']);
+    })(), limit]);
   } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Gmail не ответил')) throw e;
     throw new Error(explain(e));
   } finally {
-    await client.logout().catch(() => {});
+    clearTimeout(timer);
+    // Если соединение зависло, выход тоже может зависнуть: ждём его недолго.
+    await Promise.race([client.logout().catch(() => {}), new Promise<void>((r) => setTimeout(r, 3000).unref())]);
   }
 }

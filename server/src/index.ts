@@ -23,6 +23,7 @@ import { getAnalysis } from './analyze.js';
 import { esc } from './bot/core.js';
 import { markAdsNotified, refreshAds, seedChannels, unnotifiedAds } from './ads.js';
 import { ensureContacts, isContactable, markNotified } from './leads.js';
+import { handleMailRequest, mailUrl } from './mailpage.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
@@ -34,10 +35,15 @@ try {
   for (const f of fs.readdirSync(assetDir)) if (/^[a-z]+\.png$/.test(f)) assets.set(f, fs.readFileSync(new URL(f, assetDir)));
 } catch { /* без картинок меню работает текстом */ }
 const assetVersion = createHash('sha256').update(Buffer.concat([...assets.values()])).digest('hex').slice(0, 8);
+const publicBase = config.assetBase?.replace(/\/assets\/menu$/, '');
 const web = config.PORT ? http.createServer((req, res) => {
   const m = /^\/assets\/menu\/([a-z]+\.png)(?:\?.*)?$/.exec(req.url ?? '');
   const img = m ? assets.get(m[1]!) : undefined;
   if (img) { res.statusCode = 200; res.setHeader('content-type', 'image/png'); res.setHeader('cache-control', 'public, max-age=86400'); res.end(img); return; }
+  if (req.method === 'GET' && (req.url ?? '').startsWith('/m/')) {
+    const page = handleMailRequest(db, secrets, req.url ?? '');
+    if (page) { res.statusCode = page.status; res.setHeader('content-type', 'text/html; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer'); res.end(page.html); return; }
+  }
   res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok');
 }).listen(config.PORT, '0.0.0.0') : null;
 const db = openDb(config.dbPath);
@@ -90,6 +96,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
     db, settings, update: (p) => updateSettings(db, p), secrets, budget, fetch: fetchFn, pageFetch, imap: realImap,
     pairing: { code: pairingCode, limiter: new FailLimiter() },
     runSearch: (opts) => runSearch(searchDeps(), opts),
+    mailUrl: (id) => (publicBase ? mailUrl(publicBase, secrets, id) : undefined),
     send, jobs: () => scheduler.list(), state, pending, notices,
     // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
     restart: () => { setTimeout(() => void shutdown('/update'), 2000); },
