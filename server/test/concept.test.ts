@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeFetch, jsonResponse } from './helpers.js';
 import { findPhotos } from '../src/stockphotos.js';
+import { handlePhotoRequest, photoUrl, clearPhotoCache } from '../src/photoproxy.js';
 import { setupBot, paired, screen, GEM } from './botharness.js';
 import { ingest } from '../src/leads.js';
 import { conceptUrl, getConcept, handleConceptRequest, sanitizeConcept, screenshotApiUrl, CONCEPT_CSP } from '../src/concept.js';
@@ -25,6 +26,7 @@ function setup(handler?: (url: string) => ReturnType<typeof jsonResponse> | Retu
     return jsonResponse({}, 404);
   });
   t.ctx.conceptUrl = (c) => conceptUrl('https://bot.onrender.com', t.secrets, c);
+  t.ctx.photoUrl = (l, i) => photoUrl('https://bot.onrender.com', t.secrets, l, i);
   const r = ingest(t.db, cand({ ref: 'node/1', name: 'Kafe', phone: '+371 26123456' }), NOW);
   return { ...t, id: (r as { id: number }).id };
 }
@@ -140,8 +142,10 @@ describe('концепт сайта', () => {
     let r = screen(await t.cb(`cc:${t.id}`));
     expect(r.text).toMatch(/Pexels/);
     expect(t.fetch.calls.some((c) => c.url.includes('api.pexels.com') && c.headers?.authorization === 'x'.repeat(40))).toBe(true);
-    expect(getConcept(t.db, t.id)!.html).toContain(px);
+    expect(getConcept(t.db, t.id)!.html).toMatch(new RegExp(`https://bot\\.onrender\\.com/p/${t.id}/1\\?t=[0-9a-f]{24}`));
+    expect(getConcept(t.db, t.id)!.html).not.toContain('pexels.com');
     expect(getConcept(t.db, t.id)!.html).not.toContain('hallucinated');
+    expect((t.db.prepare('SELECT url FROM concept_photos WHERE lead_id = ? ORDER BY idx').all(t.id) as { url: string }[])[0]!.url).toBe(px);
     // без ключа: Commons
     t = setup((url) => {
       if (url.includes('commons.wikimedia.org')) return jsonResponse({ query: { pages: [{ title: 'File:Room.jpg', imageinfo: [{ thumburl: cm, width: 4000, height: 2600, mime: 'image/jpeg', extmetadata: { Artist: { value: '<a>Ann</a>' } } }, { thumburl: 'https://upload.wikimedia.org/x/Map.jpg', width: 4000, height: 2600, mime: 'image/jpeg' }] }, { title: 'File:City map.jpg', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/x/map.jpg', width: 4000, height: 2600, mime: 'image/jpeg' }] }, ...COMMONS3.query.pages] } });
@@ -152,7 +156,8 @@ describe('концепт сайта', () => {
     r = screen(await t.cb(`cc:${t.id}`));
     expect(r.text).toMatch(/Wikimedia Commons/);
     expect(r.text).toMatch(/ключом Unsplash, Pexels или Pixabay/);
-    expect(getConcept(t.db, t.id)!.html).toContain(cm);
+    expect(getConcept(t.db, t.id)!.html).toContain(`/p/${t.id}/1?t=`);
+    expect((t.db.prepare('SELECT url FROM concept_photos WHERE lead_id = ? AND idx = 1').get(t.id) as { url: string }).url).toBe(cm);
     expect(t.fetch.calls.filter((c) => c.url.includes('commons.wikimedia.org')).every((c) => !!c.headers?.['user-agent'])).toBe(true);
   });
   it('Unsplash и Pixabay: ключи используются, адреса попадают на страницу', async () => {
@@ -167,7 +172,8 @@ describe('концепт сайта', () => {
     let r = screen(await t.cb(`cc:${t.id}`));
     expect(r.text).toMatch(/Unsplash/);
     expect(t.fetch.calls.find((c) => c.url.includes('api.unsplash.com'))!.headers?.authorization).toBe(`Client-ID ${'k'.repeat(30)}`);
-    expect(getConcept(t.db, t.id)!.html).toContain('images.unsplash.com/photo-1');
+    expect(getConcept(t.db, t.id)!.html).toContain(`/p/${t.id}/1?t=`);
+    expect((t.db.prepare('SELECT url FROM concept_photos WHERE lead_id = ? AND idx = 1').get(t.id) as { url: string }).url).toContain('images.unsplash.com/photo-1');
     t = setup((url) => {
       if (url.includes('pixabay.com/api')) return jsonResponse({ hits: [1, 2, 3].map((n) => ({ largeImageURL: pb(n), imageWidth: 5000, imageHeight: 3000, tags: 'cafe, coffee', user: 'P' })) });
       if (url.includes('generativelanguage')) return jsonResponse(ok(PAGE.replace('<h1', `<img src="${pb(2)}"><h1`)));
@@ -176,7 +182,28 @@ describe('концепт сайта', () => {
     await paired(t); t.secrets.set('gemini_api_key', GEM); t.secrets.set('pixabay_api_key', '12345678-' + 'a'.repeat(25));
     r = screen(await t.cb(`cc:${t.id}`));
     expect(r.text).toMatch(/Pixabay/);
-    expect(getConcept(t.db, t.id)!.html).toContain(pb(2));
+    expect(getConcept(t.db, t.id)!.html).toContain(`/p/${t.id}/`);
+    expect((t.db.prepare('SELECT url FROM concept_photos WHERE lead_id = ?').all(t.id) as { url: string }[]).map((x) => x.url)).toContain(pb(2));
+  });
+  it('фото отдаёт сам бот: подпись, кэш, чужие адреса не скачиваются', async () => {
+    const t = setup(); await paired(t); t.secrets.set('gemini_api_key', GEM);
+    await t.cb(`cc:${t.id}`);
+    clearPhotoCache();
+    const u = new URL(photoUrl('https://bot.onrender.com', t.secrets, t.id, 1));
+    const before = t.fetch.calls.length;
+    const r1 = (await handlePhotoRequest(t.db, t.secrets, t.fetch, u.pathname + u.search))!;
+    expect(r1.status).toBe(200);
+    expect(r1.type).toBe('image/jpeg');
+    expect(r1.body.length).toBe(5000);
+    const r2 = (await handlePhotoRequest(t.db, t.secrets, t.fetch, u.pathname + u.search))!;
+    expect(r2.status).toBe(200);
+    expect(t.fetch.calls.length).toBe(before + 1); // второй раз из кэша
+    expect((await handlePhotoRequest(t.db, t.secrets, t.fetch, `/p/${t.id}/1?t=${'0'.repeat(24)}`))!.status).toBe(404);
+    expect((await handlePhotoRequest(t.db, t.secrets, t.fetch, `/p/${t.id}/9?t=${u.searchParams.get('t')}`))!.status).toBe(404);
+    expect(await handlePhotoRequest(t.db, t.secrets, t.fetch, '/x')).toBeNull();
+    // в таблицу не попадает адрес с чужого сайта
+    t.db.prepare("INSERT OR REPLACE INTO concept_photos (lead_id, idx, url) VALUES (?, 5, 'https://evil.example/a.jpg')").run(t.id);
+    expect((await handlePhotoRequest(t.db, t.secrets, t.fetch, `/p/${t.id}/5?t=${u.searchParams.get('t')}`))!.status).toBe(404);
   });
   it('мало фото: Gemini не вызывается, предлагается ключ Pexels', async () => {
     const t = setup((url) => (url.includes('commons.wikimedia.org') ? jsonResponse({ query: { pages: [] } }) : (undefined as never)));
@@ -200,7 +227,7 @@ describe('концепт сайта', () => {
     const t = setup(); await paired(t);
     expect(screen(await t.cb(`cc:${t.id}`)).text).toMatch(/ключ Gemini/);
     t.secrets.set('gemini_api_key', GEM);
-    t.ctx.conceptUrl = undefined;
+    t.ctx.conceptUrl = undefined; t.ctx.photoUrl = undefined;
     expect(screen(await t.cb(`cc:${t.id}`)).text).toMatch(/публичный адрес/);
   });
   it('«Ответа нет» стирает и концепт', async () => {

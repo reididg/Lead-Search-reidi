@@ -24,7 +24,8 @@ import { esc } from './bot/core.js';
 import { markAdsNotified, refreshAds, seedChannels, unnotifiedAds } from './ads.js';
 import { ensureContacts, isContactable, markNotified } from './leads.js';
 import { handleMailRequest, mailUrl } from './mailpage.js';
-import { CONCEPT_CSP, conceptUrl, handleConceptRequest } from './concept.js';
+import { conceptCsp, conceptUrl, handleConceptRequest } from './concept.js';
+import { handlePhotoRequest, photoUrl } from './photoproxy.js';
 
 const config = loadConfig();
 process.env.TZ = config.TZ;
@@ -38,6 +39,12 @@ try {
 const assetVersion = createHash('sha256').update(Buffer.concat([...assets.values()])).digest('hex').slice(0, 8);
 const publicBase = config.assetBase?.replace(/\/assets\/menu$/, '');
 const web = config.PORT ? http.createServer((req, res) => {
+  if (req.method === 'GET' && (req.url ?? '').startsWith('/p/')) {
+    void handlePhotoRequest(db, secrets, fetchFn, req.url ?? '').then((r) => {
+      res.statusCode = r?.status ?? 404; res.setHeader('content-type', r?.type ?? 'text/plain'); res.setHeader('cache-control', r?.status === 200 ? 'public, max-age=86400' : 'no-store'); res.setHeader('x-robots-tag', 'noindex'); res.end(r?.body ?? 'not found');
+    }).catch(() => { res.statusCode = 500; res.end('error'); });
+    return;
+  }
   const m = /^\/assets\/menu\/([a-z]+\.png)(?:\?.*)?$/.exec(req.url ?? '');
   const img = m ? assets.get(m[1]!) : undefined;
   if (img) { res.statusCode = 200; res.setHeader('content-type', 'image/png'); res.setHeader('cache-control', 'public, max-age=86400'); res.end(img); return; }
@@ -47,7 +54,7 @@ const web = config.PORT ? http.createServer((req, res) => {
   }
   if (req.method === 'GET' && (req.url ?? '').startsWith('/c/')) {
     const page = handleConceptRequest(db, secrets, req.url ?? '');
-    if (page) { res.statusCode = page.status; res.setHeader('content-type', 'text/html; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer'); res.setHeader('x-robots-tag', 'noindex, nofollow'); res.setHeader('content-security-policy', CONCEPT_CSP); res.end(page.html); return; }
+    if (page) { res.statusCode = page.status; res.setHeader('content-type', 'text/html; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer'); res.setHeader('x-robots-tag', 'noindex, nofollow'); res.setHeader('content-security-policy', conceptCsp(publicBase)); res.end(page.html); return; }
   }
   res.statusCode = 200; res.setHeader('content-type', 'text/plain'); res.end('ok');
 }).listen(config.PORT, '0.0.0.0') : null;
@@ -103,6 +110,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
     runSearch: (opts) => runSearch(searchDeps(), opts),
     mailUrl: (id) => (publicBase ? mailUrl(publicBase, secrets, id) : undefined),
     conceptUrl: (c) => (publicBase ? conceptUrl(publicBase, secrets, c) : undefined),
+    photoUrl: (l, i) => (publicBase ? photoUrl(publicBase, secrets, l, i) : undefined),
     send, jobs: () => scheduler.list(), state, pending, notices,
     // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
     restart: () => { setTimeout(() => void shutdown('/update'), 2000); },

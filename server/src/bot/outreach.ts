@@ -349,13 +349,13 @@ export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (
   let concept: Concept | undefined = getConcept(c.db, id);
   let info = '';
   if ((fresh || !concept) && !apiKey) return err('Нужен ключ Gemini: меню «Ключи».');
-  if (!c.conceptUrl) return err('Нужен публичный адрес сервиса (на Render он задаётся сам). Концепт без него показать нельзя.');
+  if (!c.conceptUrl || !c.photoUrl) return err('Нужен публичный адрес сервиса (на Render он задаётся сам). Концепт без него показать нельзя.');
   if (fresh || !concept) {
     await emit({ text: '<b>Концепт</b>\nПридумываю дизайн, обычно 1-2 минуты. Потом сниму десктоп и телефон.', image: 'letter', buttons: [] });
     const { lang } = resolveLang(c, lead);
     try {
       const gen = await generateConcept(
-        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); }, photoKeys: photoKeys(c) },
+        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); }, photoKeys: photoKeys(c), photoUrl: (l, i) => c.photoUrl!(l, i)! },
         lead, getAnalysis(c.db, id), lang,
       );
       concept = gen;

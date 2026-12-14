@@ -78,7 +78,7 @@ export async function findPhotos(fetchFn: FetchFn, queries: string[], keys: Phot
   // Проверяем, что каждая картинка реально открывается (Wikimedia, например, не отдаёт нестандартные размеры). Битые не берём.
   const alive = await Promise.all(found.map(async (p) => {
     try {
-      const res = await fetchFn(p.url, { method: 'HEAD', headers: UA, signal: AbortSignal.timeout(20_000) });
+      const res = await fetchFn(p.url, { method: 'GET', headers: { ...UA, range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20_000) });
       const type = res.headers?.get('content-type');
       return res.ok && (!type || /^image\//i.test(type));
     } catch { return false; }

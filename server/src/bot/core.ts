@@ -45,6 +45,8 @@ export interface BotCtx {
   mailUrl?: (letterId: number) => string | undefined;
   /** Адрес страницы концепта сайта (нужен публичный адрес сервиса). */
   conceptUrl?: (c: { lead_id: number; created_at: string }) => string | undefined;
+  /** Адрес фото концепта на самом боте. */
+  photoUrl?: (leadId: number, idx: number) => string | undefined;
   /** Отправка отдельного сообщения. Используется только для уведомлений о новых лидах. */
   send: (chatId: number, r: Reply) => Promise<void>;
   jobs: () => unknown[];

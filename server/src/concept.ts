@@ -6,6 +6,7 @@ import type { FetchFn } from './sources/types.js';
 import { categoryByKey } from './categories.js';
 import { generateText, LlmError, parseJsonLoose } from './llm.js';
 import { findPhotos, PHOTO_HOSTS, type PhotoKeys, type StockPhoto } from './stockphotos.js';
+import { savePhotos } from './photoproxy.js';
 import { withModels, type Lang, type LetterDeps } from './letters.js';
 
 const LANG_NAME: Record<Lang, string> = { lv: 'Latvian', ru: 'Russian', en: 'English' };
@@ -184,7 +185,11 @@ export function sanitizeConcept(raw: string, lang: Lang, allowedUrls: string[] =
   // Адрес фото с тех же сайтов, но не из списка (модель исказила или выдумала), заменяем настоящим, чтобы не было битых картинок.
   if (allowedUrls.length) {
     let k = 0;
-    const hostRe = new RegExp(`https://(?:${PHOTO_HOSTS.map((x) => x.replace(/\./g, '\\.')).join('|')})/[^\\s"'()<>]+`, 'g');
+    const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const alt = [`https://(?:${PHOTO_HOSTS.map(esc).join('|')})/[^\\s"'()<>]*`];
+    const own = /^(https?:\/\/[^/]+)\/p\//.exec(allowedUrls[0]!)?.[1];
+    if (own) alt.push(`${esc(own)}/p/[^\\s"'()<>]*`);
+    const hostRe = new RegExp(alt.join('|'), 'g');
     h = h.replace(hostRe, (u) => (allowedUrls.includes(u) ? u : allowedUrls[k++ % allowedUrls.length]!));
   }
   // Разрешённые адреса фото временно заменяем метками, чтобы очистка их не тронула.
@@ -227,7 +232,7 @@ export class NoPhotosError extends LlmError {
   constructor(public found: number) { super(`Нашлось только фото: ${found}, а нужно минимум 3`); this.name = 'NoPhotosError'; }
 }
 
-export interface ConceptDeps extends LetterDeps { photoKeys?: PhotoKeys; random?: () => number }
+export interface ConceptDeps extends LetterDeps { photoKeys?: PhotoKeys; random?: () => number; /** Адрес фото на самом боте (номер лида, номер фото). */ photoUrl: (leadId: number, idx: number) => string }
 export type ConceptOut = Concept & { photos: StockPhoto[]; direction: string };
 
 export async function generateConcept(d: ConceptDeps, lead: Lead, analysis: StoredAnalysis | undefined, lang: Lang): Promise<ConceptOut> {
@@ -245,9 +250,12 @@ export async function generateConcept(d: ConceptDeps, lead: Lead, analysis: Stor
   if (photos.length < 3) throw new NoPhotosError(photos.length);
   // 3. Идея, палитра и сама страница.
   const plan: ConceptPlan = { direction: pick(DIRECTIONS, rnd), palette: pick(PALETTES, rnd), fonts: pick(FONT_PAIRS, rnd), queries };
-  const prompt = buildConceptPrompt(lead, analysis, lang, plan, photos);
+  // Страница ссылается на фото через адреса самого бота; исходные адреса запоминаем, бот скачает фото при показе.
+  savePhotos(d.db, lead.id, photos);
+  const local = photos.map((p, i) => ({ ...p, url: d.photoUrl(lead.id, i + 1) }));
+  const prompt = buildConceptPrompt(lead, analysis, lang, plan, local);
   const raw = await withModels(d, (model) => generateText(d.fetch, d.apiKey, model, prompt));
-  const html = sanitizeConcept(raw, lang, photos.map((p) => p.url));
+  const html = sanitizeConcept(raw, lang, local.map((p) => p.url));
   const created_at = (d.now?.() ?? new Date()).toISOString();
   d.db.prepare('INSERT INTO concepts (lead_id, html, lang, created_at) VALUES (?,?,?,?) ON CONFLICT(lead_id) DO UPDATE SET html = excluded.html, lang = excluded.lang, created_at = excluded.created_at').run(lead.id, html, lang, created_at);
   return { lead_id: lead.id, html, lang, created_at, photos, direction: plan.direction.split(':')[0]! };
@@ -261,7 +269,9 @@ export const signConcept = (secrets: SecretStore, id: number) => secrets.sign(`c
 export const conceptUrl = (base: string, secrets: SecretStore, c: Pick<Concept, 'lead_id' | 'created_at'>) =>
   `${base.replace(/\/+$/, '')}/c/${c.lead_id}?t=${signConcept(secrets, c.lead_id)}&r=${Date.parse(c.created_at) || 0}`;
 
-export const CONCEPT_CSP = `default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com data:; img-src data: ${PHOTO_HOSTS.map((h) => `https://${h}`).join(' ')}; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts`;
+/** Политика безопасности страницы концепта: скрипты только из четырёх библиотек, картинки только с самого бота, без сетевых запросов. */
+export const conceptCsp = (base?: string) => `default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com data:; img-src data: 'self'${base ? ` ${base.replace(/\/+$/, '')}` : ''}; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts`;
+export const CONCEPT_CSP = conceptCsp();
 
 /** Разбор запроса /c/<id>?t=<подпись>. Возвращает ответ или null, если путь не наш. */
 export function handleConceptRequest(db: Db, secrets: SecretStore, rawUrl: string): { status: number; html: string } | null {

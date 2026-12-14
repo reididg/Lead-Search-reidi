@@ -260,6 +260,19 @@ export const MIGRATIONS: { id: number; name: string; sql: string; rebuild?: bool
       );
     `,
   },
+  {
+    id: 10,
+    name: 'concept_photos',
+    sql: `
+      -- Какой исходный адрес стоит за каждым фото концепта (сами картинки бот скачивает при показе).
+      CREATE TABLE concept_photos (
+        lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+        idx INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        PRIMARY KEY (lead_id, idx)
+      );
+    `,
+  },
 ];
 
 export function openDb(file: string): Db {
