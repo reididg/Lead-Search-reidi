@@ -146,6 +146,8 @@ export function createTelegram(token: string, buildCtx: (send: BotCtx['send']) =
       for (const r of replies) if (r.text) await show(r);
     } catch (e) {
       clearTimeout(timer);
+      // Причину показываем в меню: иначе кнопка молча «ничего не делает», и непонятно почему.
+      ctx.notices.push(`Ошибка при нажатии «${q.callbackQuery.data.slice(0, 20)}»: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
       await answer('Ошибка, попробуйте ещё раз');
       throw e;
     }

@@ -108,6 +108,13 @@ export const HELP_TEXT = [
   'Ключи и пароли хранятся зашифрованными, а сообщение с ключом бот сразу удаляет.',
 ].join('\n');
 
+const STARTED = new Date();
+/** Какая сборка сейчас работает: на Render номер коммита подставляется сам. */
+export const buildInfo = () => {
+  const commit = (process.env.RENDER_GIT_COMMIT ?? process.env.GIT_COMMIT ?? '').slice(0, 7);
+  return `${commit || 'номер не известен'}, запущен ${STARTED.toISOString().replace('T', ' ').slice(0, 16)} UTC`;
+};
+
 export function statusText(c: BotCtx): string {
   const s = c.settings();
   const st = leadStats(c.db);
@@ -116,6 +123,7 @@ export function statusText(c: BotCtx): string {
   const targets = (c.db.prepare('SELECT COUNT(*) n FROM search_targets WHERE enabled = 1').get() as { n: number }).n;
   return [
     '<b>Статус</b>',
+    `Версия: ${buildInfo()}, схема базы ${(c.db.prepare('SELECT MAX(id) m FROM _migrations').get() as { m: number }).m}`,
     `Gemini: ${hasKey(c, 'gemini_api_key')} · Google Places: ${hasKey(c, 'google_places_key')} (включён: ${yesNo(s.search.googleEnabled)})`,
     `Gmail: ${hasKey(c, 'gmail_address')}, пароль приложения: ${hasKey(c, 'gmail_app_password')}`,
     '',
