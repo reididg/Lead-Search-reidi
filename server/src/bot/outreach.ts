@@ -11,7 +11,7 @@ import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
-import { generateConcept, getConcept, SHOT, takeScreenshot, type ShotKind } from '../concept.js';
+import { generateConcept, getConcept, SHOT, takeScreenshot, type Concept, type ShotKind } from '../concept.js';
 
 const LANGS: Lang[] = ['lv', 'ru', 'en'];
 /** Язык сообщения: явный выбор кнопкой, иначе настройка, а в режиме «авто» выбор по сайту и названию компании. */
@@ -339,17 +339,22 @@ export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (
   if (!lead) return { text: 'Такого лида нет.', buttons: [[MENU_BTN]] };
   if (lead.status === 'declined' || lead.status === 'noreply') return err(`№${id}: больше ничего не предлагаем.`);
   const apiKey = c.secrets.has('gemini_api_key') ? c.secrets.get('gemini_api_key') : undefined;
-  let concept = getConcept(c.db, id);
+  let concept: Concept | undefined = getConcept(c.db, id);
+  let info = '';
   if ((fresh || !concept) && !apiKey) return err('Нужен ключ Gemini: меню «Ключи».');
   if (!c.conceptUrl) return err('Нужен публичный адрес сервиса (на Render он задаётся сам). Концепт без него показать нельзя.');
   if (fresh || !concept) {
     await emit({ text: '<b>Концепт</b>\nПридумываю дизайн, обычно 1-2 минуты. Потом сниму десктоп и телефон.', image: 'letter', buttons: [] });
     const { lang } = resolveLang(c, lead);
     try {
-      concept = await generateConcept(
-        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); } },
+      const gen = await generateConcept(
+        { db: c.db, fetch: c.fetch, apiKey: apiKey!, settings: c.settings, saveModel: (x) => { c.update({ geminiModel: x }); }, pexelsKey: c.secrets.has('pexels_api_key') ? c.secrets.get('pexels_api_key') : undefined },
         lead, getAnalysis(c.db, id), lang,
       );
+      concept = gen;
+      info = gen.photos.length
+        ? `Фото: ${gen.photos.length} шт. с открытых источников (${[...new Set(gen.photos.map((p) => (p.source === 'pexels' ? 'Pexels' : 'Wikimedia Commons')))].join(', ')}). Для показа концепта это подходит, для настоящего сайта проверьте лицензии.${c.secrets.has('pexels_api_key') ? '' : ' Фото будут лучше с ключом Pexels (меню «Ключи», бесплатно).'}`
+        : 'Фото найти не удалось, концепт сделан типографикой и графикой.';
     } catch (e) {
       return err(`Не получилось придумать концепт: ${esc(e instanceof Error ? e.message : 'ошибка')}`);
     }
@@ -371,6 +376,7 @@ export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (
     `<b>Концепт для №${id}${lead.name ? `, ${esc(lead.name)}` : ''}</b> (${concept.lang.toUpperCase()})`,
     photos.length ? `Скриншоты (${photos.length}) пришли в чат отдельными сообщениями: сохраните их и приложите к сообщению в WhatsApp или к письму.` : 'Скриншоты снять не вышло, но страницу можно открыть и снять экран самому.',
     ...problems.map((p) => `⚠ ${esc(p)}`),
+    ...(info ? [esc(info)] : []),
     ...(lead.name ? [] : ['Название бизнеса в концепт не подставлено (его хранит только Google), вместо него нейтральная надпись.']),
     '',
     '<i>Кнопка «Открыть страницу» показывает концепт вживую, ссылку можно отправить клиенту. «Новый вариант» придумает другой дизайн.</i>',

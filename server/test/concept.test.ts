@@ -3,7 +3,7 @@ import { jsonResponse } from './helpers.js';
 import { setupBot, paired, screen, GEM } from './botharness.js';
 import { ingest } from '../src/leads.js';
 import { conceptUrl, getConcept, handleConceptRequest, sanitizeConcept, screenshotApiUrl, CONCEPT_CSP } from '../src/concept.js';
-import { buildConceptPrompt } from '../src/concept.js';
+import { buildConceptPrompt, stripGradients, DIRECTIONS, PALETTES } from '../src/concept.js';
 import type { Candidate } from '../src/sources/types.js';
 
 const NOW = new Date('2026-12-13T10:00:00Z');
@@ -37,11 +37,28 @@ describe('концепт сайта', () => {
   it('промпт: без Google-данных, с типом бизнеса и запретом выдумок', () => {
     const t = setup();
     const lead = t.db.prepare('SELECT * FROM leads WHERE id = ?').get(t.id) as never;
-    const p = buildConceptPrompt(lead, undefined, 'lv');
+    const photo = { url: 'https://images.pexels.com/photos/1/x.jpeg', width: 1880, height: 1250, desc: 'cafe interior', source: 'pexels' as const, credit: 'A' };
+    const p = buildConceptPrompt(lead, undefined, 'lv', { direction: DIRECTIONS[0], palette: PALETTES[0], queries: [] }, [photo]);
     expect(p).toContain('Latvian');
     expect(p).toContain('Kafe');
     expect(p).toMatch(/NEVER invent/);
-    expect(p).toMatch(/No JavaScript/);
+    expect(p).toMatch(/no <script>/i);
+    expect(p).toMatch(/NO gradients of any kind/);
+    expect(p).toContain(photo.url);
+    expect(p).toContain('SLIDESHOW');
+  });
+  it('градиенты вырезаются целиком, в том числе вложенные скобки', () => {
+    expect(stripGradients('a{background:linear-gradient(90deg, rgba(0,0,0,.5) 0%, #fff 100%);color:red}')).toBe('a{background:none;color:red}');
+    expect(stripGradients('b{background:url(x), repeating-radial-gradient(circle at 10% 10%, red, blue 3px)}')).toBe('b{background:url(x), none}');
+    const h = sanitizeConcept(PAGE.replace('h1{', 'h1{background:linear-gradient(red,blue);backdrop-filter:blur(8px);'), 'lv');
+    expect(h).not.toMatch(/gradient|backdrop/i);
+  });
+  it('разрешённые фото остаются, чужие картинки убираются', () => {
+    const ok = 'https://images.pexels.com/photos/9/ok.jpeg?w=1600';
+    const raw = PAGE.replace('<h1', `<img src="${ok}" alt="x"><img src="https://evil.example/t.png"><div style="background-image:url(${ok})"></div><h1`);
+    const h = sanitizeConcept(raw, 'lv', [ok]);
+    expect(h.split(ok).length - 1).toBe(2);
+    expect(h).not.toContain('evil.example');
   });
   it('кнопка «Концепт» на карточке лида', async () => {
     const t = setup(); await paired(t);
@@ -84,6 +101,35 @@ describe('концепт сайта', () => {
     expect(handleConceptRequest(t.db, t.secrets, `/c/${t.id + 1}?t=${url.searchParams.get('t')}`)!.status).toBe(404);
     expect(handleConceptRequest(t.db, t.secrets, '/x')).toBeNull();
     expect(CONCEPT_CSP).toContain("default-src 'none'");
+  });
+  it('фото: Pexels при наличии ключа, иначе Wikimedia Commons; в страницу попадают только найденные адреса', async () => {
+    const px = 'https://images.pexels.com/photos/77/room.jpeg?auto=compress&w=940';
+    const cm = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Room.jpg/1600px-Room.jpg';
+    const page = (u: string) => PAGE.replace('<h1', `<img src="${u}" alt="x"><img src="https://upload.wikimedia.org/hallucinated.jpg"><h1`);
+    // с ключом Pexels
+    let t = setup((url) => {
+      if (url.includes('api.pexels.com')) return jsonResponse({ photos: [{ width: 1880, height: 1250, alt: 'room', photographer: 'P', src: { large2x: px } }] });
+      if (url.includes('generativelanguage')) return jsonResponse(ok(page(px)));
+      return undefined as never;
+    });
+    await paired(t); t.secrets.set('gemini_api_key', GEM); t.secrets.set('pexels_api_key', 'x'.repeat(40));
+    let r = screen(await t.cb(`cc:${t.id}`));
+    expect(r.text).toMatch(/Pexels/);
+    expect(t.fetch.calls.some((c) => c.url.includes('api.pexels.com') && c.headers?.authorization === 'x'.repeat(40))).toBe(true);
+    expect(getConcept(t.db, t.id)!.html).toContain(px);
+    expect(getConcept(t.db, t.id)!.html).not.toContain('hallucinated');
+    // без ключа: Commons
+    t = setup((url) => {
+      if (url.includes('commons.wikimedia.org')) return jsonResponse({ query: { pages: [{ title: 'File:Room.jpg', imageinfo: [{ thumburl: cm, width: 4000, height: 2600, mime: 'image/jpeg', extmetadata: { Artist: { value: '<a>Ann</a>' } } }, { thumburl: 'https://upload.wikimedia.org/x/Map.jpg', width: 4000, height: 2600, mime: 'image/jpeg' }] }, { title: 'File:City map.jpg', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/x/map.jpg', width: 4000, height: 2600, mime: 'image/jpeg' }] }] } });
+      if (url.includes('generativelanguage')) return jsonResponse(ok(page(cm)));
+      return undefined as never;
+    });
+    await paired(t); t.secrets.set('gemini_api_key', GEM);
+    r = screen(await t.cb(`cc:${t.id}`));
+    expect(r.text).toMatch(/Wikimedia Commons/);
+    expect(r.text).toMatch(/ключом Pexels/);
+    expect(getConcept(t.db, t.id)!.html).toContain(cm);
+    expect(t.fetch.calls.filter((c) => c.url.includes('commons.wikimedia.org')).every((c) => !!c.headers?.['user-agent'])).toBe(true);
   });
   it('сервис скриншотов отказал: концепт остаётся, ошибка объяснена', async () => {
     const t = setup((url) => (url.includes('api.microlink.io') ? ({ ok: false, status: 429, text: async () => '{}', json: async () => ({}), headers: { get: () => 'application/json' } } as never) : (undefined as never)));

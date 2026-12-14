@@ -78,6 +78,11 @@ export const KEY_DEFS: Record<string, KeyDef> = {
     check: (v) => (/^[^\s@]+@gmail\.com$/i.test(v) ? null : 'Нужен адрес вида имя@gmail.com'),
     howTo: 'Пришлите ваш адрес Gmail, например имя@gmail.com.',
   },
+  pexels: {
+    name: 'pexels_api_key', label: 'Pexels (фото для концептов)', hint: 'ключ Pexels',
+    check: (v) => (/^[A-Za-z0-9_-]{20,80}$/.test(v) ? null : 'Ключ Pexels состоит из латинских букв и цифр, без пробелов'),
+    howTo: 'Необязательно, но фото будут намного лучше. Откройте pexels.com/api, зарегистрируйтесь бесплатно, нажмите «Your API Key» и пришлите ключ сюда.',
+  },
   gmailpass: {
     name: 'gmail_app_password', label: 'Gmail: пароль приложения', hint: 'пароль приложения Gmail',
     check: (v) => (/^[a-z]{16}$/.test(v) ? null : 'Пароль приложения состоит из 16 латинских букв (пробелы можно оставить)'),
