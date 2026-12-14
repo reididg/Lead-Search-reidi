@@ -52,7 +52,7 @@ describe('фильтр по контактам', () => {
     const h = makeDb();
     for (const c of [noContact, withEmail, withMobile, landline]) ingest(h.db, c, NOW);
     expect(listLeads(h.db).map((l) => l.name).sort()).toEqual(['Ar Mobilo', 'Ar Pastu']);
-    expect(browseCount(h.db, 'all', 70)).toBe(2);
+    expect(browseCount(h.db, 'leads', 70)).toBe(2);
   });
   it('поиск уведомляет только о лидах с контактом и считает пропущенные', async () => {
     const h = makeDb();
@@ -139,31 +139,34 @@ describe('листание лидов кнопками', () => {
     expect(await t.cb(nav(first, 'newer'))).toEqual([{ toast: 'Это самый новый лид' }]);
     expect(screen(await t.cb(nav(r3, 'newer'))).text).toContain('Lead 2');
   });
-  it('«Отложить» сразу показывает следующий лид и убирает отложенный из списка новых', async () => {
+  it('«Отклонить» сразу показывает следующий лид и убирает отклонённый из списка', async () => {
     const t = setup(3);
     const first = screen(await t.cb('l:n'));
-    const r = await t.cb(dataOf(first).find((d) => d.startsWith('sn:'))!);
-    expect(r[0]).toEqual({ toast: 'Отложено' });
+    expect(dataOf(first).some((d) => d.startsWith('sn:'))).toBe(false);
+    const r = await t.cb(dataOf(first).find((d) => d.startsWith('dm:'))!);
+    expect(r[0]).toEqual({ toast: 'Отклонено' });
     expect(r[1]!.text).toContain('Lead 2');
     expect(r[1]!.text).toContain('Лид 1 из 2');
-    expect(browseCount(t.db, 'new', 70)).toBe(2);
+    expect(browseCount(t.db, 'leads', 70)).toBe(2);
   });
   it('когда лидов не осталось, сообщение вместо пустой карточки', async () => {
     const t = setup(1);
     const first = screen(await t.cb('l:n'));
     const r = await t.cb(dataOf(first).find((d) => d.startsWith('dm:'))!);
-    expect(screen(r).text).toMatch(/Новых лидов с контактами нет/);
+    expect(screen(r).text).toMatch(/Лидов с почтой или WhatsApp пока нет/);
     expect(screen(await t.cb('l:n')).text).toMatch(/нет/);
   });
-  it('«Все лиды» включает все статусы и показывает статус; «Новые» только новые', async () => {
-    const t = setup(3);
-    t.db.prepare("UPDATE leads SET status = 'sent' WHERE id = ?").run(t.ids[2]);
-    t.db.prepare("UPDATE leads SET status = 'dismissed' WHERE id = ?").run(t.ids[1]);
-    const all = screen(await t.cb('l:a'));
-    expect(all.text).toContain('Лид 1 из 3');
-    expect(all.text).toContain('Статус: отправлено');
-    expect(nav(all, 'older', 'a')).toMatch(/^nv:a:older:/);
-    expect(screen(await t.cb('l:n')).text).toContain('Лид 1 из 1');
+  it('единый список «Лиды»: новые и с черновиком остаются, отправленные и отклонённые уходят; старые кнопки «Все лиды» ведут туда же', async () => {
+    const t = setup(4);
+    t.db.prepare("UPDATE leads SET status = 'sent' WHERE id = ?").run(t.ids[3]);
+    t.db.prepare("UPDATE leads SET status = 'dismissed' WHERE id = ?").run(t.ids[2]);
+    t.db.prepare("UPDATE leads SET status = 'draft' WHERE id = ?").run(t.ids[1]);
+    const list = screen(await t.cb('l:n'));
+    expect(list.text).toContain('Лид 1 из 2');
+    expect(list.text).toContain('Lead 2');
+    expect(list.text).toContain('Статус: черновик создан');
+    expect(nav(list, 'older')).toMatch(/^nv:n:older:/);
+    expect(screen(await t.cb('l:a')).text).toContain('Лид 1 из 2');
   });
   it('карточка с WhatsApp получает кнопку-ссылку', async () => {
     const t = setup(3);
@@ -176,10 +179,10 @@ describe('листание лидов кнопками', () => {
   it('соседи и позиции согласованы', () => {
     const t = setup(4);
     const [a, b, c, d] = t.ids as [number, number, number, number];
-    expect(browseFirst(t.db, 'all', 70)!.id).toBe(d);
-    expect(browseNeighbor(t.db, 'all', 70, d, 'older')!.id).toBe(c);
-    expect(browseNeighbor(t.db, 'all', 70, a, 'older')).toBeNull();
-    expect(browsePosition(t.db, 'all', 70, b)).toBe(3);
+    expect(browseFirst(t.db, 'leads', 70)!.id).toBe(d);
+    expect(browseNeighbor(t.db, 'leads', 70, d, 'older')!.id).toBe(c);
+    expect(browseNeighbor(t.db, 'leads', 70, a, 'older')).toBeNull();
+    expect(browsePosition(t.db, 'leads', 70, b)).toBe(3);
   });
   it('чужой чат кнопками листать не может', async () => {
     const t = setup(2);

@@ -14,10 +14,10 @@ import { makeDraft, makeLetter, makeReminder, makeWa, pipe, showLetter, showRemi
 export type Emit = (r: Reply) => Promise<void>;
 const noEmit: Emit = async () => {};
 
-const SC: Record<Sc, Scope> = { n: 'new', a: 'all', s: 'sent', r: 'reminded', f: 'done' };
-const SC_IMAGE: Record<Sc, string> = { n: 'leads', a: 'all', s: 'sent', r: 'reminders', f: 'finished' };
+const SC: Record<Sc, Scope> = { n: 'leads', s: 'sent', r: 'reminded', f: 'done' };
+const SC_IMAGE: Record<Sc, string> = { n: 'leads', s: 'sent', r: 'reminders', f: 'finished' };
 const scOf = (s?: string): Sc => (s && s in SC ? (s as Sc) : 'n');
-const scForStatus = (st: LeadStatus): Sc => (st === 'new' ? 'n' : st === 'sent' ? 's' : st === 'reminded' ? 'r' : st === 'replied' ? 'f' : 'a');
+const scForStatus = (st: LeadStatus): Sc => (st === 'new' ? 'n' : st === 'sent' ? 's' : st === 'reminded' ? 'r' : st === 'replied' ? 'f' : 'n');
 const th = (c: BotCtx) => c.settings().notify.leadScoreThreshold;
 const idOf = (s?: string) => (s && /^\d+$/.test(s) ? Number(s) : null);
 const pairs = (items: Btn[], per = 2): Btn[][] => Array.from({ length: Math.ceil(items.length / per) }, (_, i) => items.slice(i * per, i * per + per));
@@ -26,7 +26,7 @@ const pairs = (items: Btn[], per = 2): Btn[][] => Array.from({ length: Math.ceil
 
 export function home(c: BotCtx, extra?: string): Reply {
   const s = c.settings(), t = th(c);
-  const newN = browseCount(c.db, 'new', t), allN = browseCount(c.db, 'all', t), adsN = adCount(c.db, 'n', new Date());
+  const leadsN = browseCount(c.db, 'leads', t), adsN = adCount(c.db, 'n', new Date());
   const sentN = browseCount(c.db, 'sent', t), remN = browseCount(c.db, 'reminded', t), doneN = browseCount(c.db, 'done', t);
   const noreplyN = (c.db.prepare("SELECT COUNT(*) n FROM leads WHERE status = 'noreply'").get() as { n: number }).n;
   const last = (c.db.prepare('SELECT MAX(last_run_at) t FROM scans').get() as { t: string | null }).t;
@@ -36,7 +36,7 @@ export function home(c: BotCtx, extra?: string): Reply {
   else if (!c.secrets.has('gemini_api_key')) hints.push('Для писем добавьте ключ Gemini в разделе «Ключи».');
   const lines = [
     '<b>LeadHunter</b>',
-    `Новых лидов: <b>${newN}</b> · всего с контактами: ${allN}`,
+    `Лидов в работе: <b>${leadsN}</b>`,
     ...(sentN + remN + doneN + noreplyN ? [`Отчёт: отправлено ${sentN}, напоминаний ${remN}, ответили ${doneN}, без ответа ${noreplyN}`] : []),
     `Последний поиск: ${last ? last.replace('T', ' ').slice(0, 16) + ' UTC' : 'ещё не было'}`,
     ...(notices.length ? ['', ...notices.map((n) => `<i>${n.startsWith('<') ? n : esc(n)}</i>`)] : []),
@@ -45,7 +45,7 @@ export function home(c: BotCtx, extra?: string): Reply {
   return {
     text: lines.join('\n'), image: 'home',
     buttons: [
-      [{ text: `Новые лиды (${newN})`, data: 'l:n' }, { text: `Все лиды (${allN})`, data: 'l:a' }],
+      [{ text: `Лиды (${leadsN})`, data: 'l:n' }],
       [{ text: `Отправленные (${sentN})`, data: 'l:s' }, { text: `Напоминания (${remN})`, data: 'l:r' }],
       [{ text: `Выполнено (${doneN})`, data: 'l:f' }, { text: `Объявления (${adsN})`, data: 'd:n' }],
       [{ text: 'Искать сейчас', data: 's' }, { text: 'Города и категории', data: 'c' }],
@@ -80,8 +80,7 @@ async function cardFor(c: BotCtx, l: Lead, sc: Sc): Promise<Reply> {
 }
 
 const EMPTY: Record<Sc, string> = {
-  n: 'Новых лидов с контактами нет. Запустите поиск или посмотрите все найденные.',
-  a: 'Пока нет ни одного лида, у которого есть почта или WhatsApp. Запустите поиск.',
+  n: 'Лидов с почтой или WhatsApp пока нет. Запустите поиск, новые появятся здесь.',
   s: 'В «Отправленных» пока пусто. Когда отправите письмо или сообщение, нажмите у лида «Отправил»: он появится здесь, и через 3 дня бот подскажет, что пора напомнить.',
   r: 'Напоминаний пока нет. Лид попадает сюда, когда вы отправили ему напоминание из раздела «Отправленные».',
   f: 'Пока никто не ответил. Лиды, от которых пришёл ответ, окажутся здесь.',
@@ -90,7 +89,7 @@ const EMPTY: Record<Sc, string> = {
 function emptyList(sc: Sc): Reply {
   return {
     text: EMPTY[sc], image: SC_IMAGE[sc],
-    buttons: sc === 'n' || sc === 'a' ? [[{ text: 'Искать сейчас', data: 's' }, { text: sc === 'n' ? 'Все лиды' : 'Новые лиды', data: sc === 'n' ? 'l:a' : 'l:n' }], [MENU_BTN]] : [[MENU_BTN]],
+    buttons: sc === 'n' ? [[{ text: 'Искать сейчас', data: 's' }], [MENU_BTN]] : [[MENU_BTN]],
   };
 }
 
@@ -261,7 +260,7 @@ async function runSearchScreen(c: BotCtx, emit: Emit): Promise<Reply[]> {
     if (r.noContact) lines.push(`Без почты и WhatsApp пропущено: ${r.noContact} (они не показываются).`);
     if (r.scans === 0 && !r.warnings.length) lines.push('Все цели уже проверялись недавно. Добавьте город или категорию.');
     for (const w of r.warnings.slice(0, 5)) lines.push(`⚠ ${esc(w)}`);
-    return [{ text: `<b>Поиск завершён</b>\n${lines.join('\n')}`, image: 'search', buttons: [[{ text: 'Новые лиды', data: 'l:n' }, { text: 'Все лиды', data: 'l:a' }], [MENU_BTN]] }];
+    return [{ text: `<b>Поиск завершён</b>\n${lines.join('\n')}`, image: 'search', buttons: [[{ text: 'Лиды', data: 'l:n' }], [MENU_BTN]] }];
   } finally {
     c.state.searching = false;
   }
@@ -344,7 +343,7 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     case 'rmy': {
       if (id === null) return [];
       const ok = deleteLead(c.db, id);
-      return [{ toast: ok ? 'Удалено' : 'Лид не найден' }, { image: 'done', text: ok ? `Лид №${id} и все данные о нём удалены.` : 'Такого лида нет.', buttons: [[{ text: 'Новые лиды', data: 'l:n' }], [MENU_BTN]] }];
+      return [{ toast: ok ? 'Удалено' : 'Лид не найден' }, { image: 'done', text: ok ? `Лид №${id} и все данные о нём удалены.` : 'Такого лида нет.', buttons: [[{ text: 'Лиды', data: 'l:n' }], [MENU_BTN]] }];
     }
     case 'an': {
       const l = id === null ? undefined : getLead(c.db, id);
@@ -423,8 +422,8 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       };
       // Нажато на карточке в списке: остаёмся в списке и показываем следующий лид.
       if (d) return afterAction(c, scOf(d), id, MSG[b!]!);
-      const goto = b === 'sent' ? { text: 'Отправленные', data: 'l:s' } : b === 'reminded' ? { text: 'Напоминания', data: 'l:r' } : b === 'replied' ? { text: 'Выполнено', data: 'l:f' } : { text: 'Новые лиды', data: 'l:n' };
-      return [{ toast: MSG[b!]! }, { image: 'done', text: MSG[b!]!, buttons: [[goto, ...(goto.data === 'l:n' ? [{ text: 'Все лиды', data: 'l:a' }] : [{ text: 'Новые лиды', data: 'l:n' }])], [MENU_BTN]] }];
+      const goto = b === 'sent' ? { text: 'Отправленные', data: 'l:s' } : b === 'reminded' ? { text: 'Напоминания', data: 'l:r' } : b === 'replied' ? { text: 'Выполнено', data: 'l:f' } : { text: 'Лиды', data: 'l:n' };
+      return [{ toast: MSG[b!]! }, { image: 'done', text: MSG[b!]!, buttons: [goto.data === 'l:n' ? [goto] : [goto, { text: 'Лиды', data: 'l:n' }], [MENU_BTN]] }];
     }
     case 's': return runSearchScreen(c, emit);
     case 'c': return [citiesScreen(c)];
@@ -460,7 +459,7 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
     }
     case 'su': return [withMenu({ text: statusText(c), image: 'status', buttons: [[{ text: 'Обновить', data: 'su' }]] })];
     case 'hp': return [withMenu({ text: HELP_TEXT, image: 'help', buttons: [] })];
-    case 'cl': return [{ image: 'help', text: '<b>Очистить чат?</b>\nБот удалит из чата все сообщения, кроме меню, резервной копии и уведомлений о новых лидах, которые пришли после этого обновления. Более старые уведомления бот не отслеживал, они тоже удалятся, но сами лиды останутся в разделе «Новые лиды».\n\nСообщения старше 48 часов, которые написали вы, Telegram удалять боту не даёт.', buttons: [[{ text: 'Да, очистить', data: 'cly' }, { text: 'Отмена', data: 'se' }]] }];
+    case 'cl': return [{ image: 'help', text: '<b>Очистить чат?</b>\nБот удалит из чата все сообщения, кроме меню, резервной копии и уведомлений о новых лидах, которые пришли после этого обновления. Более старые уведомления бот не отслеживал, они тоже удалятся, но сами лиды останутся в разделе «Лиды».\n\nСообщения старше 48 часов, которые написали вы, Telegram удалять боту не даёт.', buttons: [[{ text: 'Да, очистить', data: 'cly' }, { text: 'Отмена', data: 'se' }]] }];
     case 'cly': {
       if (!c.cleanChat) return [{ toast: 'Очистка недоступна' }];
       await emit({ image: 'done', text: 'Чищу чат…', buttons: [] });

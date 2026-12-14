@@ -53,8 +53,8 @@ export function leadText(l: Lead, v: LeadView, a?: StoredAnalysis, now = new Dat
 export interface Btn { text: string; data?: string; url?: string }
 export const MENU_BTN: Btn = { text: '‹ Меню', data: 'h' };
 
-/** Раздел списка: n новые, a все, s отправленные, r напоминания, d выполнено. */
-export type Sc = 'n' | 'a' | 's' | 'r' | 'f';
+/** Раздел списка: n лиды, s отправленные, r напоминания, f выполнено. */
+export type Sc = 'n' | 's' | 'r' | 'f';
 
 export const navButtons = (sc: Sc, id: number): Btn[] => [
   { text: '◀ Новее', data: `nv:${sc}:newer:${id}` },
@@ -84,8 +84,8 @@ export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'email' | 'web_sta
   if (l.whatsapp) rows.push([{ text: 'Сообщение в WhatsApp', data: `wa:${id}` }], [{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
   rows.push([{ text: 'Составить письмо', data: `lt:${id}` }, { text: 'Отправил', data: `st:${id}:sent:${sc}` }]);
   if (l.web_state === 'site') rows.push([{ text: 'Проверить сайт заново', data: `an:${id}` }]);
-  rows.push([{ text: 'Отложить', data: `sn:${id}:${sc}` }, { text: 'Отклонить', data: `dm:${id}:${sc}` }]);
-  rows.push([{ text: 'Удалить данные', data: `rm:${id}` }, MENU_BTN]);
+  rows.push([{ text: 'Отклонить', data: `dm:${id}:${sc}` }, { text: 'Удалить данные', data: `rm:${id}` }]);
+  rows.push([MENU_BTN]);
   return rows;
 }
 

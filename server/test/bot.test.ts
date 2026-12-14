@@ -36,7 +36,7 @@ describe('меню', () => {
     for (const msg of ['привет', '/menu', '/search', '/start']) {
       const r = screen(await t.say(msg));
       expect(r.image).toBe('home');
-      expect(dataOf(r)).toEqual(['l:n', 'l:a', 'l:s', 'l:r', 'l:f', 'd:n', 's', 'c', 'se', 'k', 'su', 'hp']);
+      expect(dataOf(r)).toEqual(['l:n', 'l:s', 'l:r', 'l:f', 'd:n', 's', 'c', 'se', 'k', 'su', 'hp']);
     }
   });
   it('главное меню подсказывает первый шаг и показывает счётчики', async () => {
@@ -53,10 +53,10 @@ describe('меню', () => {
   });
   it('все экраны меню открываются и ведут назад в меню', async () => {
     const t = await paired(setupBot());
-    for (const d of ['l:n', 'l:a', 'l:s', 'l:r', 'l:f', 'd:n', 'c', 'ct', 'se', 'k', 'su', 'hp']) {
+    for (const d of ['l:n', 'l:s', 'l:r', 'l:f', 'd:n', 'c', 'ct', 'se', 'k', 'su', 'hp']) {
       const r = screen(await t.cb(d));
       expect(r.image, d).toBeTruthy();
-      expect(dataOf(r).some((x) => x === 'h' || x === 'c' || x === 'l:a')).toBe(true);
+      expect(dataOf(r).some((x) => x === 'h' || x === 'c' || x === 'l:n')).toBe(true);
     }
   });
   it('неизвестная кнопка не ломает бота', async () => {
@@ -230,7 +230,7 @@ describe('поиск и лиды из меню', () => {
     expect(text(await t.cb(`rmy:${id}`))).toMatch(/удалены/);
     expect(listLeads(t.db)).toHaveLength(1);
     expect(text(await t.cb('rmy:99999'))).toMatch(/нет/);
-    expect(browseCount(t.db, 'all', 70)).toBe(1);
+    expect(browseCount(t.db, 'leads', 70)).toBe(1);
   });
   it('названия из OSM экранируются в HTML', async () => {
     const t = await paired(setupBot(() => jsonResponse({ elements: [{ type: 'node', id: 7, tags: { name: '<b>Evil</b> & Co', phone: '+371 22222222' } }] })));

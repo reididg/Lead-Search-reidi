@@ -64,7 +64,7 @@ describe('воронка: отправлено, напоминание, отве
     const lead = getLead(t.db, t.id)!;
     expect(lead.status).toBe('sent');
     expect(lead.sent_at).toBeTruthy();
-    expect(text(await t.cb('l:n'))).toMatch(/Новых лидов с контактами нет/);
+    expect(text(await t.cb('l:n'))).toMatch(/Лидов с почтой или WhatsApp пока нет/);
 
     const sent = screen(await t.cb('l:s'));
     expect(sent.text).toContain('Kafe');

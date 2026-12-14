@@ -19,7 +19,6 @@ const W = 'stroke="#fff" stroke-width="3" fill="none" stroke-linecap="square"';
 const motifs = {
   home: `<g ${W}><rect x="110" y="110" width="280" height="280" transform="rotate(45 250 250)"/><rect x="160" y="160" width="180" height="180" transform="rotate(45 250 250)"/><rect x="205" y="205" width="90" height="90" transform="rotate(45 250 250)"/></g><rect x="232" y="232" width="36" height="36" fill="#fff" transform="rotate(45 250 250)"/>`,
   leads: `<g ${W}><rect x="90" y="70" width="330" height="240"/><rect x="60" y="130" width="330" height="240"/></g><rect x="30" y="190" width="330" height="240" fill="#0b0b0b" stroke="#fff" stroke-width="3"/><g stroke="#fff" stroke-width="3"><line x1="70" y1="250" x2="260" y2="250"/><line x1="70" y1="290" x2="320" y2="290"/><line x1="70" y1="330" x2="200" y2="330"/></g><rect x="70" y="372" width="90" height="26" fill="#fff"/>`,
-  all: `<g ${W} transform="scale(.86) translate(20 10)">${Array.from({ length: 16 }, (_, i) => { const x = 40 + (i % 4) * 120, y = 40 + Math.floor(i / 4) * 120; return `<rect x="${x}" y="${y}" width="90" height="90" ${[0, 3, 5, 6, 9, 12, 15].includes(i) ? 'fill="#fff"' : ''}/>`; }).join('')}</g>`,
   search: `<g ${W}><circle cx="240" cy="240" r="200"/><circle cx="240" cy="240" r="130"/><circle cx="240" cy="240" r="60"/><line x1="240" y1="20" x2="240" y2="460"/><line x1="20" y1="240" x2="460" y2="240"/></g><circle cx="240" cy="240" r="16" fill="#fff"/>`,
   cities: `<g stroke="#fff" stroke-width="3"><line x1="90" y1="110" x2="260" y2="200"/><line x1="260" y1="200" x2="420" y2="90"/><line x1="260" y1="200" x2="200" y2="380"/><line x1="200" y1="380" x2="400" y2="400"/><line x1="90" y1="110" x2="70" y2="320"/><line x1="70" y1="320" x2="200" y2="380"/></g><g fill="#0b0b0b" stroke="#fff" stroke-width="3"><circle cx="90" cy="110" r="22"/><circle cx="420" cy="90" r="22"/><circle cx="70" cy="320" r="22"/><circle cx="400" cy="400" r="22"/></g><circle cx="260" cy="200" r="46" fill="#fff"/><circle cx="200" cy="380" r="28" fill="#fff"/>`,
   settings: `<g stroke="#fff" stroke-width="3"><line x1="40" y1="120" x2="460" y2="120"/><line x1="40" y1="240" x2="460" y2="240"/><line x1="40" y1="360" x2="460" y2="360"/></g><g stroke="#0b0b0b" stroke-width="6" fill="#fff"><circle cx="150" cy="120" r="30"/><circle cx="330" cy="240" r="30"/><circle cx="240" cy="360" r="30"/></g>`,
@@ -37,8 +36,7 @@ const motifs = {
 
 const screens = [
   ['home', 'Меню', 'Всё управление здесь'],
-  ['leads', 'Новые лиды', 'Листайте кнопками'],
-  ['all', 'Все лиды', 'Весь найденный список'],
+  ['leads', 'Лиды', 'Листайте кнопками'],
   ['ads', 'Объявления', 'Закупки и вакансии'],
   ['search', 'Поиск', 'Карты и открытые данные'],
   ['cities', 'Города', 'Где искать клиентов'],

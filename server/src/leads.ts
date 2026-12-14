@@ -142,16 +142,16 @@ export function listLeads(db: Db, opts: { status?: LeadStatus; limit?: number; u
   return db.prepare(`SELECT * FROM leads WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, opts.limit ?? 10, opts.offset ?? 0) as Lead[];
 }
 
-/** Листание: scope 'new' показывает только новые, 'all' все найденные (с контактом). Порядок: от новых к старым. */
-export type Scope = 'new' | 'all' | 'sent' | 'reminded' | 'done';
+/**
+ * Листание. 'leads' единый список рабочих лидов (новые, с черновиком, отложенные старого образца): отклонённый, отправленный или отказавший лид из него уходит.
+ * Остальные разделы показывают воронку. Порядок: от новых к старым.
+ */
+export type Scope = 'leads' | 'sent' | 'reminded' | 'done';
 const SECTION_STATUS = { sent: 'sent', reminded: 'reminded', done: 'replied' } as const;
 function scopeWhere(scope: Scope, minScore: number): { sql: string; args: unknown[] } {
   // Разделы воронки показывают лид, пока он в этом статусе, независимо от оценки сайта.
   if (scope === 'sent' || scope === 'reminded' || scope === 'done') return { sql: `status = '${SECTION_STATUS[scope]}'`, args: [] };
-  const parts = [SHOWABLE_SQL, CONTACTABLE_SQL, "status != 'noreply'"];
-  const args: unknown[] = [minScore];
-  if (scope === 'new') parts.push("status = 'new'");
-  return { sql: parts.join(' AND '), args };
+  return { sql: [SHOWABLE_SQL, CONTACTABLE_SQL, "status IN ('new','draft','snoozed')"].join(' AND '), args: [minScore] };
 }
 export function browseCount(db: Db, scope: Scope, minScore: number): number {
   const w = scopeWhere(scope, minScore);
