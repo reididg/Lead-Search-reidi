@@ -43,7 +43,7 @@ const BAD_TITLE = /map|logo|flag|diagram|coat of arms|icon|stamp|poster|scan|boo
 async function commons(fetchFn: FetchFn, query: string, quality: boolean): Promise<StockPhoto[]> {
   const q = new URLSearchParams({
     action: 'query', generator: 'search', gsrsearch: `${query}${quality ? ' incategory:Quality_images' : ''} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '10',
-    prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1600', format: 'json', formatversion: '2',
+    prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1920', format: 'json', formatversion: '2',
   });
   const res = await fetchFn(`https://commons.wikimedia.org/w/api.php?${q.toString()}`, { method: 'GET', headers: UA, signal: AbortSignal.timeout(20_000) });
   if (!res.ok) return [];
@@ -53,7 +53,7 @@ async function commons(fetchFn: FetchFn, query: string, quality: boolean): Promi
     const i = p.imageinfo?.[0];
     if (!i?.thumburl || i.mime !== 'image/jpeg' || i.width < 1400 || i.width < i.height * 1.1 || BAD_TITLE.test(p.title)) continue;
     if (!/^https:\/\/upload\.wikimedia\.org\//.test(i.thumburl)) continue;
-    out.push({ url: i.thumburl, width: 1600, height: Math.round((1600 * i.height) / i.width), desc: p.title.replace(/^File:/, '').replace(/\.\w+$/, '').replace(/_/g, ' ').slice(0, 120), source: 'commons', credit: (i.extmetadata?.Artist?.value ?? 'Wikimedia Commons').replace(/<[^>]+>/g, '').slice(0, 60) });
+    out.push({ url: i.thumburl, width: Math.min(1920, i.width), height: Math.round((Math.min(1920, i.width) * i.height) / i.width), desc: p.title.replace(/^File:/, '').replace(/\.\w+$/, '').replace(/_/g, ' ').slice(0, 120), source: 'commons', credit: (i.extmetadata?.Artist?.value ?? 'Wikimedia Commons').replace(/<[^>]+>/g, '').slice(0, 60) });
   }
   return out;
 }
@@ -75,5 +75,13 @@ export async function findPhotos(fetchFn: FetchFn, queries: string[], keys: Phot
   // По одному лучшему снимку с каждого запроса, чтобы подборка была разной, потом добираем остальными.
   for (const l of perQuery) if (l[0]) add([l[0]]);
   for (const l of perQuery) add(l.slice(1, 3));
-  return found.slice(0, max);
+  // Проверяем, что каждая картинка реально открывается (Wikimedia, например, не отдаёт нестандартные размеры). Битые не берём.
+  const alive = await Promise.all(found.map(async (p) => {
+    try {
+      const res = await fetchFn(p.url, { method: 'HEAD', headers: UA, signal: AbortSignal.timeout(20_000) });
+      const type = res.headers?.get('content-type');
+      return res.ok && (!type || /^image\//i.test(type));
+    } catch { return false; }
+  }));
+  return found.filter((_, i) => alive[i]).slice(0, max);
 }

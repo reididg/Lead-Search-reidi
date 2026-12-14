@@ -118,7 +118,7 @@ export function buildConceptPrompt(lead: Lead, analysis: StoredAnalysis | undefi
     `- NO centered hero with one headline and one pill button, NO three equal feature cards, NO rounded pill buttons, NO cards with soft shadows, NO dark charcoal page with a green accent, NO icon rows, NO generic "Welcome to" copy, NO black pages with only text. The page must be full of real photography.`,
     `- NO emoji, no decorative circles or dashed rings, no empty black areas, nothing overflowing the screen. Set html, body { overflow-x: hidden } and make every element fit inside 390px wide on a phone.`,
     ``,
-    `PHOTOGRAPHY (real open-license photos, already chosen for you, they are the visual backbone of the page). Use ONLY these exact URLs, each at least once, as <img> or CSS background-image with width:100%, height:100%, object-fit: cover. Every slide and every photo area must have a solid background-color fallback and an explicit height (for example 100vh or 100svh for the hero):`,
+    `PHOTOGRAPHY (real open-license photos, already chosen for you, they are the visual backbone of the page). Copy these URLs exactly, character by character, never shorten, edit or invent one. Use ONLY these URLs, each at least once, as <img> or CSS background-image with width:100%, height:100%, object-fit: cover. Every slide and every photo area must have a solid background-color fallback and an explicit height (for example 100vh or 100svh for the hero):`,
     ...photos.map((p, i) => `${i + 1}. ${p.url}  (${p.width}x${p.height}, shows: ${p.desc})`),
     `- You may reuse a photo in several places with different crops. Add meaningful alt text in the page language.`,
     ``,
@@ -181,6 +181,12 @@ export function sanitizeConcept(raw: string, lang: Lang, allowedUrls: string[] =
     scripts.push(tag);
     return `__SCRIPT${scripts.length - 1}__`;
   });
+  // Адрес фото с тех же сайтов, но не из списка (модель исказила или выдумала), заменяем настоящим, чтобы не было битых картинок.
+  if (allowedUrls.length) {
+    let k = 0;
+    const hostRe = new RegExp(`https://(?:${PHOTO_HOSTS.map((x) => x.replace(/\./g, '\\.')).join('|')})/[^\\s"'()<>]+`, 'g');
+    h = h.replace(hostRe, (u) => (allowedUrls.includes(u) ? u : allowedUrls[k++ % allowedUrls.length]!));
+  }
   // Разрешённые адреса фото временно заменяем метками, чтобы очистка их не тронула.
   const tokens = allowedUrls.map((u, i) => [u, `__IMG${i}__`] as const);
   for (const [u, t] of tokens) h = h.split(u).join(t);

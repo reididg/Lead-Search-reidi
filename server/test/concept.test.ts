@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { jsonResponse } from './helpers.js';
+import { fakeFetch, jsonResponse } from './helpers.js';
+import { findPhotos } from '../src/stockphotos.js';
 import { setupBot, paired, screen, GEM } from './botharness.js';
 import { ingest } from '../src/leads.js';
 import { conceptUrl, getConcept, handleConceptRequest, sanitizeConcept, screenshotApiUrl, CONCEPT_CSP } from '../src/concept.js';
@@ -16,6 +17,7 @@ const image = () => ({ ok: true, status: 200, text: async () => '', json: async 
 
 function setup(handler?: (url: string) => ReturnType<typeof jsonResponse> | ReturnType<typeof image>) {
   const t = setupBot((url) => {
+    if (/^https:\/\/(?:upload\.wikimedia\.org|images\.pexels\.com|images\.unsplash\.com|pixabay\.com(?=\/(?!api))|cdn\.pixabay\.com)\//.test(url)) return image() as unknown as ReturnType<typeof jsonResponse>;
     if (handler) { const r = handler(url); if (r) return r as ReturnType<typeof jsonResponse>; }
     if (url.includes('commons.wikimedia.org')) return jsonResponse(COMMONS3);
     if (url.includes('generativelanguage')) return jsonResponse(ok(PAGE));
@@ -60,6 +62,20 @@ describe('концепт сайта', () => {
     expect(stripGradients('b{background:url(x), repeating-radial-gradient(circle at 10% 10%, red, blue 3px)}')).toBe('b{background:url(x), none}');
     const h = sanitizeConcept(PAGE.replace('h1{', 'h1{background:linear-gradient(red,blue);backdrop-filter:blur(8px);'), 'lv');
     expect(h).not.toMatch(/gradient|backdrop/i);
+  });
+  it('выдуманный адрес фото заменяется настоящим, битых картинок не остаётся', () => {
+    const ok1 = 'https://images.pexels.com/photos/1/a.jpeg', ok2 = 'https://images.pexels.com/photos/2/b.jpeg';
+    const h = sanitizeConcept(PAGE.replace('<h1', '<img src="https://images.pexels.com/photos/999/made-up.jpeg"><img src="https://upload.wikimedia.org/x/fake.jpg"><h1'), 'lv', [ok1, ok2]);
+    expect(h).not.toMatch(/made-up|fake\.jpg/);
+    expect(h).toContain(`src="${ok1}"`);
+    expect(h).toContain(`src="${ok2}"`);
+  });
+  it('картинка, которая не открывается, в подборку не попадает', async () => {
+    const good = 'https://images.pexels.com/photos/10/ok.jpeg', bad = 'https://images.pexels.com/photos/11/bad.jpeg';
+    const f = fakeFetch((url) => (url.includes('api.pexels.com') ? jsonResponse({ photos: [bad, good, good.replace('/10/', '/12/'), good.replace('/10/', '/13/')].map((u) => ({ width: 1880, height: 1250, alt: 'x', photographer: 'P', src: { large2x: u } })) }) : url === bad ? jsonResponse({}, 404) : (image() as never)));
+    const photos = await findPhotos(f, ['a'], { pexels: 'k'.repeat(30) }, 6);
+    expect(photos.map((p) => p.url)).not.toContain(bad);
+    expect(photos.length).toBeGreaterThanOrEqual(2);
   });
   it('разрешённые фото остаются, чужие картинки убираются', () => {
     const ok = 'https://images.pexels.com/photos/9/ok.jpeg?w=1600';
