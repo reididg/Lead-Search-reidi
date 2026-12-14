@@ -134,6 +134,7 @@ async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
   const queue = [main, ...FALLBACK_MODELS.filter((m) => m !== main)];
   let lastErr: unknown;
   let replaced = false;
+  const tried: string[] = [];
   for (let i = 0; i < queue.length; i++) {
     const model = queue[i]!;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -142,6 +143,7 @@ async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
       } catch (e) {
         lastErr = e;
         if (!(e instanceof LlmError)) throw e;
+        tried.push(`${model} ${e.status ?? 'ошибка'}`);
         if (e.status === 404 && i === 0 && !replaced) {
           replaced = true;
           const alt = await pickFlashModel(d.fetch, d.apiKey);
@@ -160,7 +162,7 @@ async function askModel(d: LetterDeps, prompt: string): Promise<unknown> {
     if (lastErr instanceof LlmError && (lastErr.status === 400 || lastErr.status === 403)) throw lastErr; // ключ не принят, другие модели не помогут
   }
   if (lastErr instanceof LlmError && lastErr.status !== undefined && TRANSIENT.has(lastErr.status)) {
-    throw new LlmError('Gemini сейчас перегружен (503), я перебрал несколько моделей. Нажмите ещё раз через минуту', lastErr.status);
+    throw new LlmError(`Gemini сейчас перегружен (503), я пробовал: ${[...new Set(tried)].join(', ')}. Нажмите ещё раз через минуту`, lastErr.status);
   }
   throw lastErr;
 }
