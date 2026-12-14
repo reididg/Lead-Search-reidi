@@ -20,11 +20,14 @@ export interface SearchDeps {
   osmEndpoints?: string[];
 }
 
-export interface SearchReport { scans: number; created: number; merged: number; duplicates: number; warnings: string[]; noContact?: number }
+export interface SearchReport { scans: number; created: number; merged: number; duplicates: number; warnings: string[]; noContact?: number; notified?: number }
+
+/** force: ручной повторный поиск. Игнорирует срок «не чаще раза в N дней», дубли при этом не добавляются, находятся только новые и упущенные лиды. */
+export interface SearchOpts { force?: boolean }
 
 const DAY = 86_400_000;
 
-function dueTargets(deps: SearchDeps, source: 'osm' | 'google', limit: number) {
+function dueTargets(deps: SearchDeps, source: 'osm' | 'google', limit: number, force = false) {
   const now = (deps.now?.() ?? new Date()).getTime();
   const days = source === 'osm' ? deps.settings().search.rescanDaysOsm : deps.settings().search.rescanDaysGoogle;
   const rows = deps.db
@@ -34,7 +37,7 @@ function dueTargets(deps: SearchDeps, source: 'osm' | 'google', limit: number) {
        WHERE t.enabled = 1 ORDER BY s.last_run_at IS NOT NULL, s.last_run_at`,
     )
     .all(source) as { city: string; category: string; last_run_at: string | null }[];
-  return rows.filter((r) => !r.last_run_at || now - new Date(r.last_run_at).getTime() >= days * DAY).slice(0, limit);
+  return rows.filter((r) => force || !r.last_run_at || now - new Date(r.last_run_at).getTime() >= days * DAY).slice(0, limit);
 }
 
 function recordScan(deps: SearchDeps, city: string, category: string, source: string, status: string, count: number) {
@@ -59,16 +62,17 @@ async function handleCandidates(deps: SearchDeps, list: Candidate[], rep: Search
     if (lead.web_state !== 'site' && lead.status === 'new' && !lead.notified_at) {
       await deps.notify(lead, { name: c.name, source: c.source });
       markNotified(deps.db, r.id, deps.now?.());
+      rep.notified = (rep.notified ?? 0) + 1;
     }
   }
 }
 
-export async function runSearch(deps: SearchDeps): Promise<SearchReport> {
+export async function runSearch(deps: SearchDeps, opts: SearchOpts = {}): Promise<SearchReport> {
   const s = deps.settings();
-  const rep: SearchReport = { scans: 0, created: 0, merged: 0, duplicates: 0, warnings: [] };
+  const rep: SearchReport = { scans: 0, created: 0, merged: 0, duplicates: 0, warnings: [], notified: 0 };
 
   if (s.search.osmEnabled) {
-    for (const t of dueTargets(deps, 'osm', s.search.targetsPerRun)) {
+    for (const t of dueTargets(deps, 'osm', opts.force ? 50 : s.search.targetsPerRun, opts.force)) {
       try {
         deps.budget.reserve('osm_overpass');
       } catch (e) {
@@ -90,7 +94,7 @@ export async function runSearch(deps: SearchDeps): Promise<SearchReport> {
 
   const key = deps.googleKey();
   if (s.search.googleEnabled && key) {
-    outer: for (const t of dueTargets(deps, 'google', s.search.targetsPerRun)) {
+    outer: for (const t of dueTargets(deps, 'google', s.search.targetsPerRun, opts.force)) {
       let token: string | undefined;
       let total = 0;
       try {

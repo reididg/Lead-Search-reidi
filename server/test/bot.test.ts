@@ -185,7 +185,7 @@ describe('поиск и лиды из меню', () => {
     await t.cb('ca'); await t.say('Rīga');
     const r = await t.cb('s');
     expect(t.progress[0]!.text).toMatch(/Ищу/);
-    expect(screen(r).text).toMatch(/новых: 2/);
+    expect(screen(r).text).toMatch(/Новых компаний: 2/);
     expect(t.sent.map((s) => s.r.text)).toHaveLength(2);
     expect(t.ctx.state.searching).toBe(false);
     const list = await t.cb('l:n');

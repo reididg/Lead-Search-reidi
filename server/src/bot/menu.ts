@@ -254,11 +254,14 @@ async function runSearchScreen(c: BotCtx, emit: Emit): Promise<Reply[]> {
   if (!c.settings().selection.cities.length) return [citiesScreen(c, 'Сначала добавьте город.')];
   c.state.searching = true;
   try {
-    await emit({ text: '<b>Ищу</b>\nЭто может занять несколько минут. Результат появится здесь, а о новых лидах придут уведомления.', image: 'search', buttons: [] });
-    const r = await c.runSearch();
-    const lines = [`Проверено целей: ${r.scans}, новых: ${r.created}, склеено дублей: ${r.merged + r.duplicates}.`];
+    await emit({ text: '<b>Ищу</b>\nПроверяю все выбранные города и категории заново. Это может занять несколько минут. Уже найденные лиды повторно не добавляются, появятся только новые и упущенные.', image: 'search', buttons: [] });
+    const r = await c.runSearch({ force: true });
+    const known = r.merged + r.duplicates;
+    const lines = [`Проверено целей: ${r.scans}.`, `Новых компаний: ${r.created}, уже были в базе: ${known} (повторно не добавляются).`];
+    if (r.notified) lines.push(`Новых лидов с контактом: ${r.notified}, смотрите в «Лиды».`);
+    else if (r.scans > 0) lines.push('Новых лидов с контактом нет, всё уже в базе.');
     if (r.noContact) lines.push(`Без почты и WhatsApp пропущено: ${r.noContact} (они не показываются).`);
-    if (r.scans === 0 && !r.warnings.length) lines.push('Все цели уже проверялись недавно. Добавьте город или категорию.');
+    if (r.scans === 0 && !r.warnings.length) lines.push('Нечего проверять: добавьте город и категорию в разделе «Города и категории».');
     for (const w of r.warnings.slice(0, 5)) lines.push(`⚠ ${esc(w)}`);
     return [{ text: `<b>Поиск завершён</b>\n${lines.join('\n')}`, image: 'search', buttons: [[{ text: 'Лиды', data: 'l:n' }], [MENU_BTN]] }];
   } finally {

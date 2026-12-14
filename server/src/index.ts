@@ -89,7 +89,7 @@ const tg = createTelegram(config.TELEGRAM_BOT_TOKEN, (send) => {
   return {
     db, settings, update: (p) => updateSettings(db, p), secrets, budget, fetch: fetchFn, pageFetch, imap: realImap,
     pairing: { code: pairingCode, limiter: new FailLimiter() },
-    runSearch: () => runSearch(searchDeps()),
+    runSearch: (opts) => runSearch(searchDeps(), opts),
     send, jobs: () => scheduler.list(), state, pending, notices,
     // Выход с кодом 0: служба (systemd или Docker) перезапустит процесс и подтянет новую версию.
     restart: () => { setTimeout(() => void shutdown('/update'), 2000); },

@@ -25,12 +25,12 @@ export function setupBot(handler: Parameters<typeof fakeFetch>[0] = () => jsonRe
     send: async (chatId, r) => { sent.push({ chatId, r }); },
     jobs: () => [], state: { searching: false }, pending: new Map(), notices: [],
     restart: () => { restarts.n++; },
-    runSearch: () => runSearch({
+    runSearch: (opts) => runSearch({
       db: h.db, fetch, settings: h.settings, budget: h.budget, now: h.clock.get,
       googleKey: () => (secrets.has('google_places_key') ? secrets.get('google_places_key') : undefined),
       notify: async (lead, live) => { await ctx.send(OWNER, { text: `${live.name}#${lead.id}` }); },
       warn: async () => {},
-    }),
+    }, opts),
     ...extra,
   };
   const progress: Reply[] = [];

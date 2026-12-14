@@ -38,7 +38,7 @@ export interface BotCtx {
   pageFetch: PageFetchFn;
   imap: ImapFactory;
   pairing: { code: string; limiter: FailLimiter };
-  runSearch: () => Promise<SearchReport>;
+  runSearch: (opts?: { force?: boolean }) => Promise<SearchReport>;
   /** Отправка отдельного сообщения. Используется только для уведомлений о новых лидах. */
   send: (chatId: number, r: Reply) => Promise<void>;
   jobs: () => unknown[];

@@ -229,6 +229,33 @@ describe('поисковый прогон', () => {
     expect(rep).toMatchObject({ scans: 1, created: 0, duplicates: 3 });
     expect(t.notified).toHaveLength(2);
   });
+  it('ручной повторный поиск сразу ходит в сеть, не дублирует найденное и добавляет только новое и упущенное', async () => {
+    const data = { elements: [
+      { type: 'node', id: 1, tags: { name: 'Bez Sajta', phone: '+371 22222222' } },
+      { type: 'node', id: 4, tags: { name: 'Bez Kontakta' } },
+    ] };
+    const t = setup(data);
+    const first = await runSearch(t.deps, { force: true });
+    expect(first).toMatchObject({ scans: 1, created: 2, notified: 1 });
+    // сразу же ещё раз: сеть опрашивается заново, но ничего нового нет
+    const calls = t.fetch.calls.length;
+    const again = await runSearch(t.deps, { force: true });
+    expect(t.fetch.calls.length).toBe(calls + 1);
+    expect(again).toMatchObject({ scans: 1, created: 0, notified: 0 });
+    expect(again.duplicates).toBe(2);
+    // в OSM появилась новая компания, а у прежней без контакта появился телефон
+    data.elements.push({ type: 'node', id: 5, tags: { name: 'Jauns', phone: '+371 25555555' } });
+    (data.elements[1] as { tags: Record<string, string> }).tags.phone = '+371 26666666';
+    const third = await runSearch(t.deps, { force: true });
+    expect(third).toMatchObject({ created: 1, notified: 2 });
+    expect(t.notified.map((n) => n.name)).toEqual(['Bez Sajta', 'Bez Kontakta', 'Jauns']);
+    expect(listLeads(t.db)).toHaveLength(3);
+    // отклонённый лид повторный поиск не возвращает
+    t.db.prepare("UPDATE leads SET status = 'dismissed' WHERE name = 'Jauns'").run();
+    await runSearch(t.deps, { force: true });
+    expect(listLeads(t.db, { status: 'new' }).map((l) => l.name).sort()).toEqual(['Bez Kontakta', 'Bez Sajta']);
+    expect(t.notified).toHaveLength(3);
+  });
   it('Google: страница тратит бюджет, дубль OSM склеивается, имя не хранится', async () => {
     const t = setup(osm, { places: [
       { id: 'g1', displayName: { text: 'Bez Sajta' }, nationalPhoneNumber: '27777777' },
