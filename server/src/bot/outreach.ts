@@ -11,7 +11,7 @@ import { pickLang } from '../lang.js';
 import { LlmError } from '../llm.js';
 import { LEGAL_LABEL, mayEmail } from '../legal.js';
 import { saveDraft } from '../mail.js';
-import { generateConcept, getConcept, SHOT, takeScreenshot, type Concept, type ShotKind } from '../concept.js';
+import { generateConcept, getConcept, NoPhotosError, SHOT, takeScreenshot, type Concept, type ShotKind } from '../concept.js';
 
 const LANGS: Lang[] = ['lv', 'ru', 'en'];
 /** Язык сообщения: явный выбор кнопкой, иначе настройка, а в режиме «авто» выбор по сайту и названию компании. */
@@ -356,6 +356,7 @@ export async function makeConcept(c: BotCtx, id: number, fresh: boolean, emit: (
         ? `Фото: ${gen.photos.length} шт. с открытых источников (${[...new Set(gen.photos.map((p) => (p.source === 'pexels' ? 'Pexels' : 'Wikimedia Commons')))].join(', ')}). Для показа концепта это подходит, для настоящего сайта проверьте лицензии.${c.secrets.has('pexels_api_key') ? '' : ' Фото будут лучше с ключом Pexels (меню «Ключи», бесплатно).'}`
         : 'Фото найти не удалось, концепт сделан типографикой и графикой.';
     } catch (e) {
+      if (e instanceof NoPhotosError) return { text: `<b>Концепт</b>\nНе нашёл достаточно фото с открытых источников (${e.found} из 3 нужных). Без фото концепт получается пустым, поэтому не запускаю Gemini.\n\nРешение: добавьте бесплатный ключ Pexels. Откройте pexels.com/api, зарегистрируйтесь, нажмите «Your API Key», затем кнопка ниже и пришлите ключ.`, image: 'letter', buttons: [[{ text: 'Добавить ключ Pexels', data: 'k:pexels' }], back(id)] };
       return err(`Не получилось придумать концепт: ${esc(e instanceof Error ? e.message : 'ошибка')}`);
     }
   } else {

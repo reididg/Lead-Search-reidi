@@ -27,7 +27,7 @@ async function commons(fetchFn: FetchFn, query: string): Promise<StockPhoto[]> {
   const out: StockPhoto[] = [];
   for (const p of j.query?.pages ?? []) {
     const i = p.imageinfo?.[0];
-    if (!i?.thumburl || i.mime !== 'image/jpeg' || i.width < 1600 || i.width < i.height * 1.2 || BAD_TITLE.test(p.title)) continue;
+    if (!i?.thumburl || i.mime !== 'image/jpeg' || i.width < 1400 || i.width < i.height * 1.1 || BAD_TITLE.test(p.title)) continue;
     if (!/^https:\/\/upload\.wikimedia\.org\//.test(i.thumburl)) continue;
     out.push({ url: i.thumburl, width: 1600, height: Math.round((1600 * i.height) / i.width), desc: p.title.replace(/^File:/, '').replace(/\.\w+$/, '').replace(/_/g, ' ').slice(0, 120), source: 'commons', credit: (i.extmetadata?.Artist?.value ?? 'Wikimedia Commons').replace(/<[^>]+>/g, '').slice(0, 60) });
   }
