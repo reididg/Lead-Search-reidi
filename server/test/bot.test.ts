@@ -147,6 +147,20 @@ describe('города, категории, настройки', () => {
     await t.cb('ca');
     expect(screen(await t.say('<>')).text).toMatch(/Не получилось/);
   });
+  it('выбор модели Gemini из списка ключа', async () => {
+    const models = ['gemini-3.8-flash', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-embedding-001', 'gemini-2.5-flash-image'].map((n) => ({ name: `models/${n}`, supportedGenerationMethods: [n.includes('embedding') ? 'embedContent' : 'generateContent'] }));
+    const t = await paired(setupBot((url) => (url.includes('/models?pageSize') ? jsonResponse({ models }) : jsonResponse({ elements: [] }))));
+    const empty = screen(await t.cb('se:gm'));
+    expect(empty.text).toMatch(/ключ Gemini/);
+    t.secrets.set('gemini_api_key', GEM);
+    const r = screen(await t.cb('se:gm'));
+    const codes = (r.buttons ?? []).flat().map((b) => b.data);
+    expect(codes).toEqual(['gm:gemini-3.8-flash', 'gm:gemini-2.5-pro', 'gm:gemini-2.5-flash', 'se']);
+    await t.cb('gm:gemini-2.5-pro');
+    expect(t.settings().geminiModel).toBe('gemini-2.5-pro');
+    await t.cb('gm:evil model');
+    expect(t.settings().geminiModel).toBe('gemini-2.5-pro');
+  });
   it('настройки переключаются кнопками и не ломают соседние значения', async () => {
     const t = await paired(setupBot());
     await t.cb('se:osm'); expect(t.settings().search.osmEnabled).toBe(false);

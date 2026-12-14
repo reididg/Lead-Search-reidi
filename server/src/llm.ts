@@ -25,6 +25,19 @@ export async function listFlashModels(fetchFn: FetchFn, apiKey: string): Promise
   } catch { return []; }
 }
 
+/** Все текстовые модели Gemini, доступные ключу (без embedding, картинок, голоса и т. п.), новые раньше. */
+export async function listTextModels(fetchFn: FetchFn, apiKey: string): Promise<string[]> {
+  const res = await fetchFn(`${BASE}/models?pageSize=200`, { method: 'GET', headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new LlmError(explain(res.status), res.status);
+  const j = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+  const bad = /embed|tts|image|live|audio|native|robotics|computer|aqa|imagen|veo|vision|transcribe|dialog/;
+  const names = (j.models ?? [])
+    .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+    .map((m) => m.name.replace('models/', ''))
+    .filter((n) => /^gemini-[\w.-]{2,40}$/.test(n) && !bad.test(n));
+  return [...new Set(names)].sort((a, b) => (parseFloat(b.split('-')[1]!) || 0) - (parseFloat(a.split('-')[1]!) || 0) || a.length - b.length || a.localeCompare(b));
+}
+
 /** Подбор актуальной flash-модели, если выбранная недоступна. */
 export async function pickFlashModel(fetchFn: FetchFn, apiKey: string): Promise<string | null> {
   const all = await listFlashModels(fetchFn, apiKey);

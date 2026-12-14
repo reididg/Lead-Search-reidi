@@ -6,6 +6,7 @@ import { fetchGoogleDetails } from '../sources/google.js';
 import { getAnalysis } from '../analyze.js';
 import { analyzeLead } from '../pipeline.js';
 import { editLetter, latestLetter } from '../letters.js';
+import { listTextModels } from '../llm.js';
 import { esc, checkPairing, HELP_TEXT, KEY_DEFS, saveKey, statusText, type BotCtx, type Pending, type Reply } from './core.js';
 import { leadButtons, leadText, MENU_BTN, viewFromLead, type Btn, type Sc } from './format.js';
 import { adCount, adFirst, adNeighbor, adPosition, fetchChannel, getAd, insertAd, parseChannelName, parseManual, setAdStatus, SOURCE_RU, type Ad } from '../ads.js';
@@ -229,10 +230,26 @@ function settingsScreen(c: BotCtx, notice?: string): Reply {
       [{ text: `Тихие часы: ${quiet}`, data: 'se:quiet' }],
       [{ text: `Google в день: ${s.search.googleDailyRequests}`, data: 'se:daily' }, { text: `Бюджет: ${s.budget.monthlyEurCap} €`, data: 'se:budget' }],
       [{ text: `Объявления: ${onOff(s.notify.adsEnabled)}`, data: 'se:ads' }, { text: 'Ссылка на портфолио', data: 'se:portfolio' }],
+      [{ text: `Модель Gemini: ${s.geminiModel}`, data: 'se:gm' }],
       [{ text: 'Очистить чат', data: 'cl' }, { text: 'Перезапустить бота', data: 'rs' }],
       [MENU_BTN],
     ],
   };
+}
+
+async function modelScreen(c: BotCtx, notice?: string): Promise<Reply> {
+  const cur = c.settings().geminiModel;
+  const head = [...(notice ? [`<i>${esc(notice)}</i>`, ''] : []), '<b>Модель Gemini</b>', `Сейчас: <code>${esc(cur)}</code>`];
+  const back: Btn[] = [{ text: '‹ Настройки', data: 'se' }];
+  if (!c.secrets.has('gemini_api_key')) return { image: 'settings', text: [...head, '', 'Сначала добавьте ключ Gemini: меню «Ключи».'].join('\n'), buttons: [back] };
+  let list: string[];
+  try { list = await listTextModels(c.fetch, c.secrets.get('gemini_api_key')!); } catch (e) {
+    return { image: 'settings', text: [...head, '', `Не получилось получить список моделей: ${esc(e instanceof Error ? e.message : 'ошибка')}`].join('\n'), buttons: [back] };
+  }
+  if (!list.includes(cur)) list = [cur, ...list];
+  const shown = list.slice(0, 14);
+  const rows: Btn[][] = shown.map((m) => [{ text: `${m === cur ? '✓ ' : ''}${m}`, data: `gm:${m}` }]);
+  return { image: 'settings', text: [...head, '', 'Выберите модель для писем и сообщений. Если выбранная перегружена или упёрлась в лимит, бот сам пробует другие.'].join('\n'), buttons: [...rows, back] };
 }
 
 function keysScreen(c: BotCtx, notice?: string): Reply {
@@ -447,7 +464,12 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       syncTargets(c.db, c.update({ selection: { cities: cities.filter((_, j) => j !== i) } }).selection);
       return [citiesScreen(c, `Убрал: ${name}`)];
     }
-    case 'se': return settings(c, chatId, a);
+    case 'se': return a === 'gm' ? [await modelScreen(c)] : settings(c, chatId, a);
+    case 'gm': {
+      if (!a || !/^gemini-[\w.-]{2,40}$/.test(a)) return [await modelScreen(c)];
+      c.update({ geminiModel: a });
+      return [await modelScreen(c, `Выбрана модель ${a}.`)];
+    }
     case 'k': {
       const def = a ? KEY_DEFS[a] : undefined;
       if (!def || !a) return [keysScreen(c)];
