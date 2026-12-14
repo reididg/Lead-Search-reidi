@@ -203,6 +203,11 @@ async function restoreOnStart(): Promise<void> {
 }
 await restoreOnStart();
 {
+  const bad = secrets.unreadable();
+  if (bad.length) notices.push(`Сохранённые ключи не удалось расшифровать (${bad.join(', ')}): после перезапуска изменился ключ шифрования. Введите их заново в меню «Ключи», пока не появится письмо «Для черновиков нужен Gmail». Чтобы это не повторялось, задайте ENCRYPTION_KEY в настройках Render (docs/RENDER.md).`);
+  else if (!config.ENCRYPTION_KEY && process.env.RENDER) notices.push('На Render не задан ENCRYPTION_KEY: после каждого перезапуска ключи (Gemini, Gmail) станут нечитаемыми, и их придётся вводить заново. Добавьте переменную ENCRYPTION_KEY, как описано в docs/RENDER.md.');
+}
+{
   const seed = seedChannels(settings().ads.channels, settings().ads.seedVersion);
   if (seed) { updateSettings(db, { ads: { channels: seed.channels, seedVersion: seed.version } }); log(`Каналы объявлений: ${seed.channels.join(', ')}`); }
 }

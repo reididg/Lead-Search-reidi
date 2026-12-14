@@ -138,8 +138,8 @@ export async function makeDraft(c: BotCtx, id: number, channel: 'email' | 'email
   }
   if (hasBadDash(letter.subject) || hasBadDash(letter.body.replace(/https?:\/\/\S+/g, ''))) return stop('Тире в тексте', 'В письме есть длинное или среднее тире, уберите его через «Править».');
   if (!c.secrets.has('gmail_address') || !c.secrets.has('gmail_app_password')) return stop('Нет доступа к Gmail', 'Для черновиков нужен Gmail: меню «Ключи», пункты «Gmail».');
-  const user = c.secrets.get('gmail_address')!;
   try {
+    const user = c.secrets.get('gmail_address')!;
     await saveDraft(user, c.secrets.get('gmail_app_password')!, {
       from: `${c.settings().senderName} <${user}>`, to: lead.email, subject: letter.subject, body: letter.body,
     }, c.imap);

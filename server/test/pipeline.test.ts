@@ -6,6 +6,10 @@ import { ingest, getLead } from '../src/leads.js';
 import { latestLetter } from '../src/letters.js';
 import { migrate } from '../src/db.js';
 import { createBackup, restoreFrom } from '../src/backup.js';
+import { SecretStore } from '../src/secrets.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Candidate } from '../src/sources/types.js';
 
 const NOW = new Date('2026-12-13T10:00:00Z');
@@ -175,5 +179,22 @@ describe('воронка: отправлено, напоминание, отве
   it('на главной есть три новых раздела', async () => {
     const t = setup(); await pair(t);
     expect(dataOf(screen(await t.say('привет')))).toEqual(expect.arrayContaining(['l:s', 'l:r', 'l:f']));
+  });
+
+  it('ключи, которые не расшифровались после смены ключа шифрования, не ломают кнопки, а просят ввести их заново', async () => {
+    const t = setup({ email: 'info@kafe.lv' }); await pair(t);
+    await t.cb(`lt:${t.id}`);
+    // как после перезапуска на пустом диске: ключи в базе есть, а ключ шифрования уже другой
+    const other = new SecretStore(t.db, path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'k-')), 'k'));
+    t.ctx.secrets = other;
+    expect(other.unreadable().sort()).toEqual(['gemini_api_key', 'gmail_address', 'gmail_app_password']);
+    expect(other.has('gmail_address')).toBe(false);
+    expect(text(await t.cb(`dr:${t.id}`))).toMatch(/нужен Gmail/);
+    expect(t.drafts).toHaveLength(0);
+    // после повторного ввода ключей черновик создаётся
+    other.set('gmail_address', 'me@gmail.com'); other.set('gmail_app_password', 'abcdabcdabcdabcd');
+    expect(other.unreadable()).toEqual(['gemini_api_key']);
+    await t.cb(`dr:${t.id}`);
+    expect(t.drafts).toHaveLength(1);
   });
 });

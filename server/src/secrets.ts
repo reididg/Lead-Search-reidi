@@ -36,8 +36,19 @@ export class SecretStore {
     return Buffer.concat([d.update(body), d.final()]).toString('utf8');
   }
 
+  /** Ключ есть и читается. Запись, которую не удаётся расшифровать (сменился ключ шифрования), считается отсутствующей: так бот просит ввести её заново, а не падает. */
   has(name: SecretName): boolean {
+    if (!this.exists(name)) return false;
+    try { this.get(name); return true; } catch { return false; }
+  }
+
+  private exists(name: SecretName): boolean {
     return !!this.db.prepare('SELECT 1 FROM secrets WHERE name = ?').get(name);
+  }
+
+  /** Записи, которые лежат в базе, но не расшифровываются текущим ключом шифрования. */
+  unreadable(): SecretName[] {
+    return SECRET_NAMES.filter((n) => this.exists(n) && !this.has(n));
   }
 
   delete(name: SecretName): void {
