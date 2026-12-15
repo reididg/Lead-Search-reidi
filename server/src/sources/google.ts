@@ -1,4 +1,5 @@
 import { categoryByKey } from '../categories.js';
+import { normalizeName } from '../classify.js';
 import { type Candidate, type FetchFn, SourceError } from './types.js';
 
 const URL_TEXT_SEARCH = 'https://places.googleapis.com/v1/places:searchText';
@@ -16,7 +17,8 @@ export function parseTextSearch(json: unknown, city: string, category: string): 
   const out: Candidate[] = [];
   for (const p of j.places ?? []) {
     if (!p.id || !p.displayName?.text) continue;
-    if (p.businessStatus === 'CLOSED_PERMANENTLY' || p.businessStatus === 'CLOSED_TEMPORARILY') continue;
+    // Нужны только работающие места: любой другой статус (закрыто навсегда, временно, нет статуса) пропускаем.
+    if (p.businessStatus !== 'OPERATIONAL') continue;
     out.push({ source: 'google', ref: p.id, city, category, name: p.displayName.text, website: p.websiteUri, phone: p.nationalPhoneNumber });
   }
   return { candidates: out, nextPageToken: j.nextPageToken };
@@ -62,4 +64,35 @@ export async function fetchGoogleDetails(placeId: string, deps: { fetch: FetchFn
   if (!res.ok) throw new SourceError('google', `Google вернул ${res.status}`, res.status);
   const j = (await res.json()) as { displayName?: { text?: string }; websiteUri?: string; nationalPhoneNumber?: string; formattedAddress?: string };
   return { name: j.displayName?.text ?? '(без названия)', website: j.websiteUri, phone: j.nationalPhoneNumber, address: j.formattedAddress };
+}
+
+export type OpenState = 'open' | 'closed' | 'unknown';
+
+const STATUS_MASK = 'places.id,places.displayName,places.businessStatus';
+
+/**
+ * Работает ли место сейчас, по Google Maps. Ищет по названию и городу, берёт только совпадение по названию:
+ * другое место с похожим именем не должно ни закрыть, ни «открыть» чужой лид. Ответ в БД не пишется.
+ */
+export async function checkOpenNow(args: { name: string; city: string }, deps: { fetch: FetchFn; apiKey: string }): Promise<OpenState> {
+  const res = await deps.fetch(URL_TEXT_SEARCH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-Goog-Api-Key': deps.apiKey, 'X-Goog-FieldMask': STATUS_MASK },
+    body: JSON.stringify({ textQuery: `${args.name} ${args.city}`, languageCode: 'lv', regionCode: 'LV', pageSize: 5 }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    let msg = '';
+    try { msg = ((await res.json()) as { error?: { message?: string } }).error?.message ?? ''; } catch { /* тело не JSON */ }
+    if (res.status === 403) throw new SourceError('google', `Google отклонил ключ или API не включён: ${msg}`, 403);
+    if (res.status === 429) throw new SourceError('google', 'Google: превышена квота запросов', 429);
+    throw new SourceError('google', `Google вернул ${res.status}: ${msg}`, res.status);
+  }
+  const j = (await res.json()) as { places?: GPlace[] };
+  const want = normalizeName(args.name);
+  const same = (j.places ?? []).filter((p) => p.displayName?.text && normalizeName(p.displayName.text) === want);
+  if (!same.length) return 'unknown';
+  if (same.some((p) => p.businessStatus === 'OPERATIONAL')) return 'open';
+  if (same.some((p) => p.businessStatus === 'CLOSED_PERMANENTLY' || p.businessStatus === 'CLOSED_TEMPORARILY')) return 'closed';
+  return 'unknown';
 }

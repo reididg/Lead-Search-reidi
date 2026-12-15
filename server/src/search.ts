@@ -3,7 +3,7 @@ import type { AppSettings } from './settings.js';
 import { BudgetExceeded, type BudgetGuard } from './budget.js';
 import { ingest, isContactable, markNotified, getLead, type Lead } from './leads.js';
 import { searchOsm } from './sources/osm.js';
-import { searchGooglePage } from './sources/google.js';
+import { searchGooglePage, checkOpenNow } from './sources/google.js';
 import { type Candidate, type FetchFn, SourceError } from './sources/types.js';
 
 export interface SearchDeps {
@@ -20,7 +20,7 @@ export interface SearchDeps {
   osmEndpoints?: string[];
 }
 
-export interface SearchReport { scans: number; created: number; merged: number; duplicates: number; warnings: string[]; noContact?: number; notified?: number }
+export interface SearchReport { closed?: number; scans: number; created: number; merged: number; duplicates: number; warnings: string[]; noContact?: number; notified?: number }
 
 /** force: ручной повторный поиск. Игнорирует срок «не чаще раза в N дней», дубли при этом не добавляются, находятся только новые и упущенные лиды. */
 export interface SearchOpts { force?: boolean }
@@ -49,6 +49,18 @@ function recordScan(deps: SearchDeps, city: string, category: string, source: st
     .run(city, category, source, (deps.now?.() ?? new Date()).toISOString(), status, count);
 }
 
+/** true только если Google однозначно сообщил, что место закрыто. Нет ключа, лимит или ошибка: не мешаем, лид показывается. */
+async function googleSaysClosed(deps: SearchDeps, c: Candidate): Promise<boolean> {
+  const key = deps.googleKey();
+  if (!key || !deps.settings().search.googleEnabled) return false;
+  try {
+    deps.budget.reserve('places_text_pro');
+    return (await checkOpenNow({ name: c.name, city: c.city }, { fetch: deps.fetch, apiKey: key })) === 'closed';
+  } catch {
+    return false;
+  }
+}
+
 async function handleCandidates(deps: SearchDeps, list: Candidate[], rep: SearchReport) {
   for (const c of list) {
     const r = ingest(deps.db, c, deps.now?.());
@@ -60,6 +72,12 @@ async function handleCandidates(deps: SearchDeps, list: Candidate[], rep: Search
     if (!isContactable(lead)) { if (r.action === 'created') rep.noContact = (rep.noContact ?? 0) + 1; continue; }
     // Показываем только настоящие лиды (нет сайта / соцсеть) с контактом. Сайты ждут анализа. Дубль тоже показываем, если контакт появился позже.
     if (lead.web_state !== 'site' && lead.status === 'new' && !lead.notified_at) {
+      // Данные OSM бывают старыми: перед показом сверяем со статусом в Google Maps (если есть ключ). Закрытое не показываем.
+      if (c.source === 'osm' && (await googleSaysClosed(deps, c))) {
+        deps.db.prepare("UPDATE leads SET status = 'dismissed', updated_at = ? WHERE id = ?").run((deps.now?.() ?? new Date()).toISOString(), r.id);
+        rep.closed = (rep.closed ?? 0) + 1;
+        continue;
+      }
       await deps.notify(lead, { name: c.name, source: c.source });
       markNotified(deps.db, r.id, deps.now?.());
       rep.notified = (rep.notified ?? 0) + 1;

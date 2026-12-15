@@ -62,7 +62,7 @@ export const navButtons = (sc: Sc, id: number): Btn[] => [
 ];
 
 /** Кнопки под карточкой лида внутри меню. sc: раздел, в котором листаем. */
-export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'email' | 'web_state'>, sc: Sc): Btn[][] {
+export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'email' | 'web_state'> & { name?: string | null }, sc: Sc): Btn[][] {
   const id = l.id;
   const rows: Btn[][] = [navButtons(sc, id)];
   if (sc === 's') {
@@ -84,6 +84,7 @@ export function leadButtons(l: Pick<Lead, 'id' | 'whatsapp' | 'email' | 'web_sta
   }
   if (l.whatsapp) rows.push([{ text: 'Сообщение в WhatsApp', data: `wa:${id}` }], [{ text: 'Открыть WhatsApp', url: waUrl(l.whatsapp) }]);
   rows.push([{ text: 'Концепт дизайна (2 картинки)', data: `cc:${id}` }]);
+  if (l.name) rows.push([{ text: 'Проверить: работает ли (Google Maps)', data: `ck:${id}:${sc}` }]);
   rows.push([{ text: 'Составить письмо', data: `lt:${id}` }, { text: 'Отправил', data: `st:${id}:sent:${sc}` }]);
   if (l.web_state === 'site') rows.push([{ text: 'Проверить сайт заново', data: `an:${id}` }]);
   rows.push([{ text: 'Отклонить', data: `dm:${id}:${sc}` }, { text: 'Удалить данные', data: `rm:${id}` }]);

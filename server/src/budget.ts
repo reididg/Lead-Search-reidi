@@ -10,6 +10,8 @@ export type Provider = 'google_places' | 'osm';
 /** Цены Google Places (New), USD за 1000 запросов, первый ценовой уровень. Проверено 2026-12-13 по прайсу Google. */
 export const SKUS = {
   places_text_enterprise: { provider: 'google_places' as Provider, freeMonthly: 1000, usdPer1000: 35 },
+  /** Только id, название и статус: Pro-уровень, 5000 бесплатных запросов в месяц. */
+  places_text_pro: { provider: 'google_places' as Provider, freeMonthly: 5000, usdPer1000: 32 },
   places_details_enterprise: { provider: 'google_places' as Provider, freeMonthly: 1000, usdPer1000: 20 },
   osm_overpass: { provider: 'osm' as Provider, freeMonthly: Infinity, usdPer1000: 0 },
 } as const;

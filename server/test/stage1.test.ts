@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { classifyWebsite, normalizeName, registrableDomain } from '../src/classify.js';
 import { buildOverpassQuery, parseOverpass, searchOsm } from '../src/sources/osm.js';
-import { parseTextSearch, searchGooglePage, TEXT_SEARCH_FIELD_MASK } from '../src/sources/google.js';
+import { checkOpenNow, parseTextSearch, searchGooglePage, TEXT_SEARCH_FIELD_MASK } from '../src/sources/google.js';
 import { BudgetExceeded } from '../src/budget.js';
 import { ingest, listLeads, getLead } from '../src/leads.js';
 import { runSearch } from '../src/search.js';
@@ -104,6 +104,7 @@ describe('Google Places', () => {
       { id: 'a', displayName: { text: 'A' }, businessStatus: 'OPERATIONAL' },
       { id: 'b', displayName: { text: 'B' }, businessStatus: 'CLOSED_PERMANENTLY' },
       { id: 'c' },
+      { id: 'd', displayName: { text: 'D' }, businessStatus: 'CLOSED_TEMPORARILY' },
     ], nextPageToken: 't' }, 'Rīga', 'cafe');
     expect(r.candidates.map((x) => x.ref)).toEqual(['a']);
     expect(r.nextPageToken).toBe('t');
@@ -113,6 +114,22 @@ describe('Google Places', () => {
     const err = (await searchGooglePage({ city: 'R', category: 'cafe' }, { fetch: f, apiKey: 'SECRETKEY' }).then(() => null, (e: unknown) => e)) as Error;
     expect(err.message).toMatch(/ключ/);
     expect(err.message).not.toContain('SECRETKEY');
+  });
+});
+
+describe('checkOpenNow', () => {
+  const run = (places: unknown[]) => checkOpenNow({ name: 'Rīts', city: 'Rīga' }, { fetch: fakeFetch(() => jsonResponse({ places })), apiKey: 'K' });
+  it('работает, закрыто, не найдено или другое место', async () => {
+    expect(await run([{ id: '1', displayName: { text: 'Rīts' }, businessStatus: 'OPERATIONAL' }])).toBe('open');
+    expect(await run([{ id: '1', displayName: { text: 'RĪTS' }, businessStatus: 'CLOSED_PERMANENTLY' }])).toBe('closed');
+    expect(await run([{ id: '1', displayName: { text: 'Cits kafe' }, businessStatus: 'CLOSED_PERMANENTLY' }])).toBe('unknown');
+    expect(await run([])).toBe('unknown');
+  });
+  it('в запросе только поля Pro и ключ в заголовке', async () => {
+    const f = fakeFetch(() => jsonResponse({ places: [] }));
+    await checkOpenNow({ name: 'Rīts', city: 'Rīga' }, { fetch: f, apiKey: 'K' });
+    expect(f.calls[0]!.headers!['X-Goog-FieldMask']).toBe('places.id,places.displayName,places.businessStatus');
+    expect(f.calls[0]!.url).not.toContain('K');
   });
 });
 
@@ -258,8 +275,8 @@ describe('поисковый прогон', () => {
   });
   it('Google: страница тратит бюджет, дубль OSM склеивается, имя не хранится', async () => {
     const t = setup(osm, { places: [
-      { id: 'g1', displayName: { text: 'Bez Sajta' }, nationalPhoneNumber: '27777777' },
-      { id: 'g2', displayName: { text: 'Jauns Google' }, websiteUri: 'https://instagram.com/jauns', nationalPhoneNumber: '26666666' },
+      { id: 'g1', displayName: { text: 'Bez Sajta' }, businessStatus: 'OPERATIONAL', nationalPhoneNumber: '27777777' },
+      { id: 'g2', displayName: { text: 'Jauns Google' }, businessStatus: 'OPERATIONAL', websiteUri: 'https://instagram.com/jauns', nationalPhoneNumber: '26666666' },
     ] });
     const rep = await runSearch(t.deps);
     expect(rep.merged).toBe(1);
@@ -267,6 +284,20 @@ describe('поисковый прогон', () => {
     const g = t.db.prepare("SELECT * FROM leads WHERE google_place_id = 'g2'").get() as { name: string | null; web_state: string };
     expect(g).toMatchObject({ name: null, web_state: 'social' });
     expect(t.notified.find((n) => n.source === 'google')!.name).toBe('Jauns Google');
+  });
+  it('лид из OSM, который Google считает закрытым, не показывается и отклоняется', async () => {
+    const t = setup(osm, { places: [{ id: 'x', displayName: { text: 'Bez Sajta' }, businessStatus: 'CLOSED_PERMANENTLY' }] });
+    const rep = await runSearch(t.deps);
+    expect(rep.closed).toBe(1);
+    expect(t.notified.map((n) => n.name)).not.toContain('Bez Sajta');
+    expect(listLeads(t.db, { status: 'dismissed' }).map((l) => l.name)).toContain('Bez Sajta');
+    expect(t.budget.unitsThisMonth('places_text_pro')).toBeGreaterThan(0);
+  });
+  it('лид из OSM, который Google считает работающим, показывается', async () => {
+    const t = setup(osm, { places: [{ id: 'x', displayName: { text: 'Bez Sajta' }, businessStatus: 'OPERATIONAL' }] });
+    const rep = await runSearch(t.deps);
+    expect(rep.closed ?? 0).toBe(0);
+    expect(t.notified.map((n) => n.name)).toContain('Bez Sajta');
   });
   it('исчерпанный бюджет Google останавливает поиск и возвращается как предупреждение', async () => {
     const t = setup(osm, { places: [] });

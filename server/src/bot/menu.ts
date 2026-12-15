@@ -2,7 +2,7 @@ import { BudgetExceeded } from '../budget.js';
 import { CATEGORIES, categoryByKey } from '../categories.js';
 import { cleanCity, syncTargets } from '../targets.js';
 import { browseCount, browseFirst, browseNeighbor, browsePosition, deleteLead, EMAIL_RE, getLead, markNoReply, setEmail, setLegal, setStatus, type Lead, type LeadStatus, type Scope } from '../leads.js';
-import { fetchGoogleDetails } from '../sources/google.js';
+import { checkOpenNow, fetchGoogleDetails } from '../sources/google.js';
 import { getAnalysis } from '../analyze.js';
 import { analyzeLead } from '../pipeline.js';
 import { editLetter, latestLetter } from '../letters.js';
@@ -364,6 +364,27 @@ export async function handleCallback(c: BotCtx, chatId: number, data: string, em
       if (id === null) return [];
       const ok = deleteLead(c.db, id);
       return [{ toast: ok ? 'Удалено' : 'Лид не найден' }, { image: 'done', text: ok ? `Лид №${id} и все данные о нём удалены.` : 'Такого лида нет.', buttons: [[{ text: 'Лиды', data: 'l:n' }], [MENU_BTN]] }];
+    }
+    case 'ck': {
+      const l = id === null ? undefined : getLead(c.db, id);
+      if (!l) return [{ toast: 'Лид не найден' }];
+      const key = c.secrets.get('google_places_key');
+      if (!key) return [{ toast: 'Нужен ключ Google Places (меню «Ключи»)' }];
+      if (!l.name) return [{ toast: 'Этот лид уже найден через Google Maps как работающий' }];
+      await emit({ text: 'Проверяю в Google Maps…', image: 'search', buttons: [] });
+      let st;
+      try {
+        c.budget.reserve('places_text_pro');
+        st = await checkOpenNow({ name: l.name, city: l.city }, { fetch: c.fetch, apiKey: key });
+      } catch (e) {
+        const why = e instanceof BudgetExceeded ? e.reason : e instanceof Error ? e.message : 'ошибка';
+        return [await openLead(c, l.id, scOf(b), `Не удалось проверить: ${why}`)];
+      }
+      if (st === 'closed') {
+        setStatus(c.db, l.id, 'dismissed');
+        return afterAction(c, scOf(b), l.id, 'Google Maps: место закрыто. Лид отклонён.');
+      }
+      return [await openLead(c, l.id, scOf(b), st === 'open' ? 'Google Maps: место работает.' : 'Google Maps: не нашёл это место по названию. Проверьте вручную.')];
     }
     case 'an': {
       const l = id === null ? undefined : getLead(c.db, id);
